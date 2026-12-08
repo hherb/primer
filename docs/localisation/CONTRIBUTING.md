@@ -435,7 +435,7 @@ Before opening a PR:
 - **Empty `[voice_state]` field.** A blank line in the TOML survives parsing and fails at validation. Quote the value explicitly.
 - **Forgetting to update `Locale::ALL`.** Tests that enumerate locales (sweep round-trips, prompt-pack load tests) will silently skip your new variant.
 - **Translating the syllable rule.** Don't. The English syllable rule is specific to English. Rewrite from scratch using your language's complexity metric.
-- **Translating the factual-prefix list.** Make sure the prefixes that fire `DirectAnswer` routing in your language are pedagogically appropriate — they should still leave `"why"`, `"what if"`, and `"what does X mean"` as Socratic-richer untouched. If prefix-matching doesn't fit your language at all, ship `factual_prefixes = []` and let the LLM classifier handle it.
+- **Translating the factual-prefix list.** Make sure the prefixes that fire `DirectAnswer` routing in your language are pedagogically appropriate — they should still leave `"why"`, `"what if"`, and `"what does X mean"` as Socratic-richer untouched. If your language is verb-final and the question phrase closes the sentence (Hindi `X क्या है?`), list those phrases in the optional `factual_suffixes` key beside it, each starting with a space (see `hi.toml`). If neither fits your language, ship `factual_prefixes = []` and let the LLM classifier handle it.
 - **Picking a region-mismatched Piper voice.** A `de_DE-thorsten-medium` voice with `bcp47 = "de-AT"` will work but sound off. Pick the voice's region tag and align everything else to it.
 - **Building with Homebrew rust instead of rustup proxies.** The workspace pins Rust 1.88; Homebrew may shadow with an older toolchain. Always call `~/.cargo/bin/cargo`.
 

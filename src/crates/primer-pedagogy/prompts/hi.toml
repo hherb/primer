@@ -190,12 +190,13 @@ child = "बच्चा"
 primer = "Primer"
 
 # --- तथ्यात्मक-प्रश्न पहचान ---
-# REVIEW: these prefixes need a Hindi-speaker's eye. Hindi syntax often
-# puts the question word at the end of the sentence rather than the
-# start, so prefix-matching is weaker for Hindi than for English/German.
-# Listing the most common "क्या है X" / "X कैसे काम करता है" prefix
-# forms as a starting point; the LLM-engagement-classifier path is the
-# fallback if these don't match.
+# REVIEW: both lists need a Hindi-speaker's eye. Hindi is verb-final, so
+# the wh-phrase normally closes the sentence ("गुरुत्वाकर्षण क्या है?").
+# `factual_suffixes` carries that form: sentence-final phrases, matched
+# after trailing punctuation (? । !) is dropped. The leading space keeps a
+# match on whole words. `factual_prefixes` keeps the less common inverted
+# form ("क्या है गुरुत्वाकर्षण?"). "क्यों" (why) is left out on purpose,
+# like "why" in English: those questions stay Socratic.
 [question_detection]
 factual_prefixes = [
     "क्या है ",
@@ -205,6 +206,23 @@ factual_prefixes = [
     "कैसे होती ",
     "कहाँ है ",
     "कौन है ",
+]
+factual_suffixes = [
+    " क्या है",
+    " क्या हैं",
+    " क्या होता है",
+    " क्या होती है",
+    " क्या होते हैं",
+    " कैसे काम करता है",
+    " कैसे काम करती है",
+    " कैसे काम करते हैं",
+    " कैसे होता है",
+    " कैसे होती है",
+    " कैसे होते हैं",
+    " कहाँ है",
+    " कहाँ हैं",
+    " कौन है",
+    " कौन हैं",
 ]
 
 # --- SPEECH-ACT CLASSIFICATION FOR INTENT ROUTING ---

@@ -187,6 +187,10 @@ primer = "Primer"
 # Mandarin tone-disambiguation, etc.) set this to an empty array; the
 # routing falls back to the LLM-based engagement classifier.
 #
+# Verb-final languages, where the question phrase closes the sentence,
+# can add an optional `factual_suffixes` list beside it (see hi.toml):
+# lowercased sentence-final phrases, each starting with a space.
+#
 # "what does " is intentionally excluded — "what does X mean?" is
 # handled by the system prompt's vocabulary-discipline block (signal
 # that X was introduced too soon; teach it back in plain language).

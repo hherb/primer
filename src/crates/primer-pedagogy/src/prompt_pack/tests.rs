@@ -900,6 +900,18 @@ fn empty_factual_prefixes_loads_and_disables_prefix_matching() {
     assert!(pack.factual_prefixes().is_empty());
 }
 
+/// Only verb-final locales list `factual_suffixes` (issue #315); the key
+/// is optional, so English and German routing is untouched.
+#[test]
+fn only_the_hindi_pack_ships_factual_suffixes() {
+    assert!(load(Locale::English).unwrap().factual_suffixes().is_empty());
+    assert!(load(Locale::German).unwrap().factual_suffixes().is_empty());
+    let hindi = load(Locale::Hindi).unwrap();
+    assert!(!hindi.factual_suffixes().is_empty());
+    // The leading space is the word-boundary anchor.
+    assert!(hindi.factual_suffixes().iter().all(|s| s.starts_with(' ')));
+}
+
 /// `load_cached` returns the same `Arc` on repeated calls. PRIMER_
 /// PROMPTS_DIR-driven test isolation is achieved by NOT setting that
 /// env var here, so the cache path is exercised.

@@ -692,6 +692,60 @@ fn is_factual_question_with_pack_matches_german_quantity_and_identity_lookups() 
     ));
 }
 
+/// Hindi is verb-final: the wh-phrase closes the sentence ("X क्या है?"),
+/// so the pack's `factual_suffixes` carry the routing that prefixes can't
+/// (issue #315).
+#[test]
+fn is_factual_question_with_pack_matches_hindi_sentence_final_wh_phrases() {
+    let pack = prompt_pack::load(primer_core::i18n::Locale::Hindi).expect("hindi pack loads");
+    for question in [
+        "गुरुत्वाकर्षण क्या है?",
+        "तारे क्या हैं",
+        "फ्रिज कैसे काम करता है?",
+        "बारिश कैसे होती है ?",
+        // Danda, and STT output with no punctuation at all.
+        "चाँद कहाँ है।",
+        "  सबसे बड़ा जानवर कौन है  ",
+        // The inverted (prefix) form still matches.
+        "क्या है गुरुत्वाकर्षण?",
+    ] {
+        assert!(
+            is_factual_question_with_pack(pack.as_ref(), question),
+            "expected a factual lookup: {question:?}"
+        );
+    }
+    for other in [
+        // "क्यों" (why) stays Socratic-richer, like EN "why" / DE "warum".
+        "आसमान नीला क्यों है?",
+        // Sentence-initial "क्या" is the yes/no marker, not "what is".
+        "क्या हम खेल सकते हैं?",
+        // A claim, not a lookup.
+        "चाँद पनीर से बना है",
+        "",
+    ] {
+        assert!(
+            !is_factual_question_with_pack(pack.as_ref(), other),
+            "must not be a factual lookup: {other:?}"
+        );
+    }
+}
+
+#[test]
+fn hindi_sentence_final_factual_question_routes_to_direct_answer() {
+    let pack = prompt_pack::load(primer_core::i18n::Locale::Hindi).expect("hindi pack loads");
+    let learner = learner_with(EngagementState::Engaged, vec![]);
+    let mut session = empty_session();
+    session.add_turn(child_turn("गुरुत्वाकर्षण क्या है?", vec![]));
+    let gate = primer_core::session_timing::BreakGate {
+        interval_minutes: 30,
+        last_suggested_at: None,
+    };
+    assert_eq!(
+        decide_intent_at_with_pack(pack.as_ref(), &learner, &session, Utc::now(), gate),
+        PedagogicalIntent::DirectAnswer,
+    );
+}
+
 #[test]
 fn is_factual_question_does_not_match_partial_words() {
     // "whatever" must NOT trigger "what" — the prefix list uses trailing space.

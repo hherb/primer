@@ -33,11 +33,13 @@ pub fn extract_active_concepts(session: &Session, last_n: usize) -> Vec<String> 
         .collect()
 }
 
-/// Return `true` if `text` looks like a direct factual lookup,
-/// using `pack`'s `factual_prefixes()` list. Returns `false` if the
-/// list is empty (e.g. for languages where prefix matching doesn't
-/// apply — Japanese, Mandarin) and `decide_intent` falls back to the
-/// LLM-based classifier in that case.
+/// Return `true` if `text` looks like a direct factual lookup: it opens
+/// with one of `pack`'s `factual_prefixes()` or closes with one of its
+/// `factual_suffixes()` (verb-final locales such as Hindi, where the
+/// wh-phrase ends the sentence — issue #315). Returns `false` if both
+/// lists are empty (e.g. for languages where neither applies — Japanese,
+/// Mandarin) and `decide_intent` falls back to the LLM-based classifier
+/// in that case.
 ///
 /// Only a small set of opening phrases qualify in English: "what
 /// is/are/does", "what's", and "how does/do/is/are". The trailing
@@ -46,7 +48,22 @@ pub fn extract_active_concepts(session: &Session, last_n: usize) -> Vec<String> 
 /// questions are intentionally excluded — those are Socratic-richer
 /// and should not be short-circuited with a direct answer.
 pub(super) fn is_factual_question_with_pack(pack: &dyn PromptPack, text: &str) -> bool {
-    matches_opener(pack.factual_prefixes(), text)
+    matches_opener(pack.factual_prefixes(), text) || matches_closer(pack.factual_suffixes(), text)
+}
+
+/// The danda, the Devanagari full stop. `char::is_ascii_punctuation`
+/// does not cover it.
+const DANDA: char = '।';
+
+/// True when `text`, lowercased and with trailing whitespace and
+/// punctuation dropped, ends with any phrase in `suffixes`. Empty list ⇒
+/// `false`. Punctuation is dropped so "X क्या है?", "X क्या है।" and a
+/// speech transcript with no mark at all match the same entry.
+fn matches_closer(suffixes: &[String], text: &str) -> bool {
+    let lowered = text.to_lowercase();
+    let body = lowered
+        .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation() || c == DANDA);
+    suffixes.iter().any(|s| body.ends_with(s.as_str()))
 }
 
 /// True when `text`'s lowercased, trimmed opening matches any prefix in

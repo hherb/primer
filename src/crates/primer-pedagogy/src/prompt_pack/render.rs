@@ -135,3 +135,8 @@ pub(crate) fn render_template(template: &str, vars: &[(&str, &str)]) -> String {
 pub(crate) fn unescape_braces(s: &str) -> String {
     render_template(s, &[])
 }
+
+/// [`unescape_braces`] over every entry of a string list.
+pub(crate) fn unescape_all(items: &[String]) -> Vec<String> {
+    items.iter().map(|s| unescape_braces(s)).collect()
+}
