@@ -72,10 +72,10 @@ These are two different tools. Use the right one.
 
 ```
 [intent] Curious -> SocraticQuestion
-[classifier] Engaged conf=0.84 (llm:cloud:claude-sonnet-4-6)
+[classifier] Engaged conf=0.84 (llm:cloud-anthropic:claude-sonnet-4-6)
              — child asked a follow-up about gravity, building on the previous turn
-[extractor] child=["gravity", "weight"] primer=["mass", "force"] (llm:cloud:claude-sonnet-4-6)
-[comprehension] gravity=Aware(0.55) mass=Familiar(0.78) (llm:cloud:claude-sonnet-4-6)
+[extractor] child=["gravity", "weight"] primer=["mass", "force"] (llm:cloud-anthropic:claude-sonnet-4-6)
+[comprehension] gravity=Aware(0.55) mass=Familiar(0.78) (llm:cloud-anthropic:claude-sonnet-4-6)
 ```
 
 The lines are produced by the CLI directly from `dm.last_intent()`, `dm.last_assessment()`, `dm.last_extraction()`, and `dm.last_comprehension()` in [primer-cli/src/repl.rs](../../src/crates/primer-cli/src/repl.rs). They reflect the engine's view of the just-completed turn. Stdout stays clean — the child still sees only the Primer's response — so you can pipe stdout into a log file and read `--verbose` output live on the terminal.

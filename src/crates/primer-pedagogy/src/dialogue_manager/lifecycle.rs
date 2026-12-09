@@ -140,8 +140,8 @@ impl DialogueManager {
         self.refresh_summary_if_stale().await;
 
         // Rehydrate recent_assessments + current_engagement from persisted
-        // classifications. Filtered by the current classifier's identifier so
-        // resuming with a different classifier starts a fresh trajectory rather
+        // classifications. Filtered by the current classifier's identifier (and
+        // its legacy identifier, #316) so resuming with a different classifier starts a fresh trajectory rather
         // than mixing outputs from different classifiers.
         if let Some(store) = self.storage.clone() {
             match self.load_assessment_history(store.as_ref()).await {

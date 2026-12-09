@@ -165,7 +165,7 @@ pub fn expected_understanding_depths() -> Vec<(i64, &'static str)> {
 /// and return the freshly-assigned `AUTOINCREMENT` id.
 ///
 /// This is the single choke-point for mapping a classifier identifier
-/// string (e.g. `"stub"` or `"llm:claude-haiku-4-5"`) to its integer FK
+/// string (e.g. `"stub"` or `"llm:cloud-anthropic:claude-haiku-4-5"`) to its integer FK
 /// used in `turn_classifications`. Callers never need to know whether the
 /// row was created now or already existed.
 pub(crate) fn get_or_create_classifier_id(conn: &Connection, identifier: &str) -> Result<i64> {

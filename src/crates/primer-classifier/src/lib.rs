@@ -39,6 +39,8 @@ pub trait EngagementClassifier: Send + Sync {
     /// The identifier this classifier stored its rows under before its
     /// format changed, if any. Resume reads rows under both, so a format
     /// change does not orphan a session's engagement history (issue #316).
+    /// A legacy id that names no backend matches rows from any backend that
+    /// served the same model; that ambiguity is accepted.
     fn legacy_identifier(&self) -> Option<&str> {
         None
     }
