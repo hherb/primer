@@ -111,6 +111,9 @@ impl DialogueManager {
             self.record_primer_turn(accumulated, intent);
             self.update_learner_model(child_input, &intent);
             self.refresh_summary_if_due().await;
+        } else {
+            // No reply was recorded, so there is none to attribute.
+            self.secondary_served.clear();
         }
 
         // 5. Save the session and learner if stores are configured. Runs on

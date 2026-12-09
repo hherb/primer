@@ -84,7 +84,7 @@ async fn primary_unavailable_builds_every_subsystem_on_the_fallback() {
     assert_eq!(built.served_model, FALLBACK_MODEL);
     assert_eq!(
         built.classifier.identifier(),
-        format!("llm:{OVERRIDE_MODEL}")
+        format!("llm:ollama:{OVERRIDE_MODEL}")
     );
     let id = built.extractor.identifier();
     assert!(
@@ -115,7 +115,7 @@ async fn no_notice_builds_on_the_configured_primary() {
         (built.served_kind.as_str(), built.served_model.as_str()),
         ("ollama", "main")
     );
-    assert_eq!(built.classifier.identifier(), "llm:main");
+    assert_eq!(built.classifier.identifier(), "llm:stub:main");
 }
 
 /// A failing subsystem names itself in the error, as both binaries used to.

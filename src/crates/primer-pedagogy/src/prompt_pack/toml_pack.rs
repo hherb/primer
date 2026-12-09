@@ -17,7 +17,9 @@ use primer_core::learner::EngagementState;
 use serde::Deserialize;
 
 use super::intents::{ALL_INTENTS, intent_index, intent_key, parse_intent_key};
-use super::render::{render_template, unescape_braces, validate_placeholders};
+use super::render::{
+    render_template, unescape_all, unescape_braces, validate_leading_space, validate_placeholders,
+};
 use super::{PackStatus, PromptPack, VoiceStateLabels};
 
 /// `TomlPromptPack` is the only `PromptPack` impl shipped today; the
@@ -43,6 +45,7 @@ pub struct TomlPromptPack {
     child_label: String,
     primer_label: String,
     factual_prefixes: Vec<String>,
+    factual_suffixes: Vec<String>,
     confusion_openers: Vec<String>,
     request_openers: Vec<String>,
     voice_state_labels: VoiceStateLabels,
@@ -164,6 +167,10 @@ impl TomlPromptPack {
         // error because consumers render the strings without checking
         // whether they're populated.
         validate_voice_state_section(&raw.voice_state)?;
+        validate_leading_space(
+            "question_detection.factual_suffixes",
+            &raw.question_detection.factual_suffixes,
+        )?;
         validate_placeholders(
             "voice_state.listen_label",
             &raw.voice_state.listen_label,
@@ -238,24 +245,10 @@ impl TomlPromptPack {
             memory_limit_soft_stop: unescape_braces(&raw.sections.memory_limit_soft_stop),
             child_label: unescape_braces(&raw.labels.child),
             primer_label: unescape_braces(&raw.labels.primer),
-            factual_prefixes: raw
-                .question_detection
-                .factual_prefixes
-                .iter()
-                .map(|p| unescape_braces(p))
-                .collect(),
-            confusion_openers: raw
-                .assertion_detection
-                .confusion_openers
-                .iter()
-                .map(|p| unescape_braces(p))
-                .collect(),
-            request_openers: raw
-                .assertion_detection
-                .request_openers
-                .iter()
-                .map(|p| unescape_braces(p))
-                .collect(),
+            factual_prefixes: unescape_all(&raw.question_detection.factual_prefixes),
+            factual_suffixes: unescape_all(&raw.question_detection.factual_suffixes),
+            confusion_openers: unescape_all(&raw.assertion_detection.confusion_openers),
+            request_openers: unescape_all(&raw.assertion_detection.request_openers),
             voice_state_labels: VoiceStateLabels {
                 listen_label: unescape_braces(&raw.voice_state.listen_label),
                 listen_hint: unescape_braces(&raw.voice_state.listen_hint),
@@ -346,6 +339,9 @@ impl PromptPack for TomlPromptPack {
     fn factual_prefixes(&self) -> &[String] {
         &self.factual_prefixes
     }
+    fn factual_suffixes(&self) -> &[String] {
+        &self.factual_suffixes
+    }
     fn confusion_openers(&self) -> &[String] {
         &self.confusion_openers
     }
@@ -429,6 +425,9 @@ struct LabelsSection {
 #[derive(Deserialize)]
 struct QuestionDetectionSection {
     factual_prefixes: Vec<String>,
+    /// Optional: only verb-final locales list sentence-final phrases.
+    #[serde(default)]
+    factual_suffixes: Vec<String>,
 }
 
 /// Openers that classify a child turn's speech-act for intent routing.

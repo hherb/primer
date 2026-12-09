@@ -529,9 +529,8 @@ async fn primary_unavailable_subsystems_name_served_fallback() {
 
     let model = primer_core::consts::inference::DEFAULT_CLOUD_MODEL;
     let dm = s.dialogue_manager.lock().await;
-    assert_eq!(dm.classifier_identifier(), format!("llm:{model}"));
-    // Extractor + comprehension ids also carry the backend's name.
     let with_backend = format!("llm:cloud-anthropic:{model}");
+    assert_eq!(dm.classifier_identifier(), with_backend);
     assert_eq!(dm.extractor_identifier(), with_backend);
     assert_eq!(dm.comprehension_identifier(), with_backend);
 }
@@ -557,10 +556,10 @@ async fn primary_unavailable_override_subsystem_builds_on_fallback() {
 
     assert!(s.backend_notice.is_some());
     let dm = s.dialogue_manager.lock().await;
-    assert_eq!(dm.classifier_identifier(), "llm:override-model");
     // These ids carry the backend name, pinning that the override was built
     // on the cloud fallback, not merely that construction succeeded.
     let on_cloud = "llm:cloud-anthropic:override-model";
+    assert_eq!(dm.classifier_identifier(), on_cloud);
     assert_eq!(dm.extractor_identifier(), on_cloud);
     assert_eq!(dm.comprehension_identifier(), on_cloud);
 }

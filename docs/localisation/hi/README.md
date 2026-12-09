@@ -67,7 +67,12 @@ The English pack lists `plasma, molecule, conductor, insulator, shockwave, vibra
 
 ### Factual-question prefix matching
 
-Hindi syntax typically places the question word at the end rather than the start, so prefix-matching is weaker than for English or German. The pack ships a starter list (`क्या है `, `क्या हैं `, `कैसे काम `, `कैसे होता `, `कैसे होती `, `कहाँ है `, `कौन है `) but the LLM-engagement-classifier fallback path is the safety net. A native-speaker reviewer should curate this list (or set it to `[]` and rely entirely on the classifier).
+Hindi is verb-final, so the question phrase normally closes the sentence (`गुरुत्वाकर्षण क्या है?`) and a prefix match almost never fires. The pack therefore ships two lists (issue #315):
+
+- `factual_suffixes`: sentence-final phrases (` क्या है`, ` कैसे काम करता है`, ` कहाँ है`, ` कौन है` and their gender and number forms). They are matched after trailing punctuation (`?`, `।`, `!`) is dropped, so a speech transcript with no question mark matches too. This is the main path.
+- `factual_prefixes`: the less common inverted form (`क्या है गुरुत्वाकर्षण?`).
+
+`क्यों` (why) is deliberately in neither list: why-questions stay Socratic, as in English and German. A native-speaker reviewer should curate both lists. Things to check: verb forms that are missing (for example `कैसे बनता है`, `कितना है`), and whether a statement that ends in one of the phrases should get a direct answer. A sentence that opens with a confusion opener (`मुझे नहीं पता कि यह क्या है`, "I don't know what this is") does not: it gets scaffolding, as an English "I don't know what…" does.
 
 ## Corpus
 

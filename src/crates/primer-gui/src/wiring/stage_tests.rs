@@ -567,8 +567,7 @@ async fn subsystems_match_main_stub_and_apply_gui_settings() {
 /// via `Arc::clone`. The main backend handed in is a `StubBackend` (named
 /// "stub") under an `openai-compat` config, so the "stub" in the extractor /
 /// comprehension ids proves reuse: a freshly built backend would be named
-/// "openai-compat". The classifier id (`llm:<model>`) carries no backend
-/// name, so its assertion pins only the model id, not reuse (#362).
+/// "openai-compat". The classifier id has had the same shape since #316.
 #[tokio::test]
 async fn subsystems_inherit_main_backend_via_arc_clone() {
     const MAIN_MODEL: &str = "inherited-model";
@@ -582,8 +581,7 @@ async fn subsystems_inherit_main_backend_via_arc_clone() {
         .await
         .unwrap();
 
-    // Classifier and extractor/comprehension id formats differ (#316).
-    assert_eq!(s.classifier.identifier(), format!("llm:{MAIN_MODEL}"));
+    assert_eq!(s.classifier.identifier(), format!("llm:stub:{MAIN_MODEL}"));
     assert_eq!(s.extractor.identifier(), format!("llm:stub:{MAIN_MODEL}"));
     assert_eq!(
         s.comprehension.identifier(),

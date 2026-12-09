@@ -32,8 +32,18 @@ pub trait EngagementClassifier: Send + Sync {
     /// Stable identifier carrying impl + model-version. Stored in the
     /// classifiers lookup table; lets us re-classify the archive with a
     /// different classifier later without overwriting old labels.
-    /// Examples: "llm:claude-haiku-4-5", "stub", "bert-engagement-v1".
+    /// Examples: "llm:cloud-anthropic:claude-haiku-4-5", "stub",
+    /// "bert-engagement-v1".
     fn identifier(&self) -> &str;
+
+    /// The identifier this classifier stored its rows under before its
+    /// format changed, if any. Resume reads rows under both, so a format
+    /// change does not orphan a session's engagement history (issue #316).
+    /// A legacy id that names no backend matches rows from any backend that
+    /// served the same model; that ambiguity is accepted.
+    fn legacy_identifier(&self) -> Option<&str> {
+        None
+    }
 
     async fn classify(&self, ctx: EngagementContext<'_>) -> Result<EngagementAssessment>;
 }

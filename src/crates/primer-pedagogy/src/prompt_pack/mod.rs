@@ -141,6 +141,12 @@ pub trait PromptPack: Send + Sync {
     /// matching doesn't apply — `decide_intent` falls back to the
     /// LLM-based classifier in that case.
     fn factual_prefixes(&self) -> &[String];
+    /// Lowercased sentence-final phrases that mark a factual lookup, for
+    /// verb-final locales where the wh-phrase closes the sentence (Hindi
+    /// "X क्या है?"). Matched after trailing punctuation is dropped; each
+    /// entry starts with a space so it only matches whole words. Empty for
+    /// locales whose questions open with the wh-word.
+    fn factual_suffixes(&self) -> &[String];
     /// Lowercased openers that mark a child turn as an epistemic hedge /
     /// non-answer ("I don't know", "I'm not sure"). Such a turn routes to
     /// `ComprehensionCheck` rather than `ProbeReasoning` — a child

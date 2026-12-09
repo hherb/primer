@@ -43,6 +43,158 @@ async fn respond_to_streaming_invokes_callback_per_chunk() {
     assert_eq!(joined, "Hello there");
 }
 
+/// What one `generate_stream` call on [`DecoratorDouble`] does.
+enum Leg {
+    /// The primary serves: nothing is reported.
+    Primary,
+    /// The secondary serves and is reported, as `FallbackBackend` /
+    /// `RouterBackend` do.
+    Secondary,
+    /// The secondary starts serving, then the stream breaks.
+    SecondaryBreaksMidStream,
+    /// The secondary serves a partial reply cut off by the token budget.
+    SecondaryTruncated,
+    /// The primary serves nothing before the token budget cuts it off.
+    PrimaryTruncatedEmpty,
+    /// Both legs are down: a pre-stream error.
+    Down,
+}
+
+/// Stands in for a decorator backend: plays one scripted [`Leg`] per call.
+struct DecoratorDouble(Mutex<std::collections::VecDeque<Leg>>);
+
+const SECONDARY_NAME: &str = "cloud-x";
+
+#[async_trait]
+impl primer_core::inference::InferenceBackend for DecoratorDouble {
+    fn name(&self) -> &str {
+        "local-primary"
+    }
+    async fn is_available(&self) -> bool {
+        true
+    }
+    async fn generate_stream(
+        &self,
+        _prompt: &primer_core::inference::Prompt,
+        params: &primer_core::inference::GenerationParams,
+    ) -> Result<primer_core::inference::TokenStream> {
+        let leg = self.0.lock().unwrap().pop_front().expect("scripted call");
+        let items = match leg {
+            Leg::Down => return Err(PrimerError::Inference("both legs down".into())),
+            Leg::Primary => vec![Ok(chunk("ok", true))],
+            Leg::Secondary => {
+                params.report_secondary_served(SECONDARY_NAME);
+                vec![Ok(chunk("ok", true))]
+            }
+            Leg::SecondaryBreaksMidStream => {
+                params.report_secondary_served(SECONDARY_NAME);
+                vec![Err(PrimerError::Inference("mid-stream".into()))]
+            }
+            Leg::SecondaryTruncated => {
+                params.report_secondary_served(SECONDARY_NAME);
+                vec![
+                    Ok(chunk("partial", false)),
+                    Ok(finished(primer_core::inference::FinishReason::Length)),
+                ]
+            }
+            Leg::PrimaryTruncatedEmpty => {
+                vec![Ok(finished(primer_core::inference::FinishReason::Length))]
+            }
+        };
+        Ok(Box::pin(futures::stream::iter(items)))
+    }
+}
+
+/// `last_secondary_served` names the secondary backend when it served the
+/// latest reply, and is empty after a primary-served or failed turn (issue
+/// #352).
+#[tokio::test]
+async fn last_secondary_served_follows_the_leg_that_served_each_reply() {
+    let backend = Arc::new(DecoratorDouble(Mutex::new(
+        [
+            Leg::Secondary,
+            Leg::Primary,
+            Leg::Secondary,
+            Leg::SecondaryBreaksMidStream,
+            Leg::Secondary,
+            Leg::Down,
+        ]
+        .into(),
+    )));
+    let knowledge = Arc::new(EmptyKnowledge);
+    let mut dm = DialogueManager::new(
+        test_learner(),
+        backend.clone(),
+        knowledge.clone(),
+        DialogueManagerStores::default(),
+        default_subsystems(),
+        PedagogyConfig::default(),
+    );
+    assert_eq!(dm.last_secondary_served(), None, "no turn yet");
+
+    let secondary = Some(SECONDARY_NAME.to_string());
+
+    dm.respond_to("one").await.unwrap();
+    assert_eq!(dm.last_secondary_served(), secondary);
+
+    dm.respond_to("two").await.unwrap();
+    assert_eq!(dm.last_secondary_served(), None, "the primary served");
+
+    dm.respond_to("three").await.unwrap();
+    assert_eq!(dm.last_secondary_served(), secondary);
+
+    // A failed turn records no reply, so there is nothing to attribute.
+    dm.respond_to("four").await.unwrap_err();
+    assert_eq!(dm.last_secondary_served(), None, "mid-stream error");
+
+    dm.respond_to("five").await.unwrap();
+    assert_eq!(dm.last_secondary_served(), secondary);
+
+    dm.respond_to("six").await.unwrap_err();
+    assert_eq!(dm.last_secondary_served(), None, "pre-stream error");
+}
+
+/// On a truncation retry the mark follows the attempt whose text is recorded:
+/// the last attempt, or the earlier partial when every tier truncated and the
+/// last attempt said nothing (issue #352).
+#[tokio::test]
+async fn last_secondary_served_follows_the_attempt_whose_text_is_recorded() {
+    let backend = Arc::new(DecoratorDouble(Mutex::new(
+        [
+            Leg::SecondaryTruncated,
+            Leg::Primary,
+            Leg::SecondaryTruncated,
+            Leg::PrimaryTruncatedEmpty,
+            Leg::PrimaryTruncatedEmpty,
+        ]
+        .into(),
+    )));
+    let knowledge = Arc::new(EmptyKnowledge);
+    let mut dm = DialogueManager::new(
+        test_learner(),
+        backend.clone(),
+        knowledge.clone(),
+        DialogueManagerStores::default(),
+        default_subsystems(),
+        PedagogyConfig::default(),
+    );
+
+    dm.respond_to("one").await.unwrap();
+    assert_eq!(
+        dm.last_secondary_served(),
+        None,
+        "the retry's primary served"
+    );
+
+    let reply = dm.respond_to("two").await.unwrap();
+    assert!(reply.starts_with("partial"), "{reply:?}");
+    assert_eq!(
+        dm.last_secondary_served(),
+        Some(SECONDARY_NAME.to_string()),
+        "the recorded partial came from the secondary"
+    );
+}
+
 #[tokio::test]
 async fn kb_retrieval_uses_small_context_top_k_for_qnn_backend() {
     // Step 1.2.5: under a small-context ("qnn:") backend, the BM25-only

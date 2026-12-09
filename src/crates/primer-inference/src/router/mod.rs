@@ -100,6 +100,16 @@ impl RouterBackend {
         }
     }
 
+    /// `leg` has started serving `stream`. When it is the secondary, record
+    /// its name in the caller's `secondary_served` slot (issue #352), by
+    /// choice and by failover alike; then time the stream (primary only).
+    fn serving(&self, leg: Leg, stream: TokenStream, params: &GenerationParams) -> TokenStream {
+        if matches!(leg, Leg::Secondary) {
+            params.report_secondary_served(self.secondary.name());
+        }
+        self.maybe_time(leg, stream)
+    }
+
     #[cfg(test)]
     pub(crate) fn with_ttft_ema_for_test(
         primary: Arc<dyn InferenceBackend>,
@@ -153,7 +163,7 @@ impl InferenceBackend for RouterBackend {
             None => params.clone(),
         };
         match first.generate_stream(prompt, &first_params).await {
-            Ok(stream) => Ok(self.maybe_time(order.first, stream)),
+            Ok(stream) => Ok(self.serving(order.first, stream, params)),
             Err(e) => match order.second {
                 Some(second_leg) => {
                     let second = self.leg(second_leg);
@@ -165,7 +175,7 @@ impl InferenceBackend for RouterBackend {
                         "routed leg failed pre-stream; falling back to other leg"
                     );
                     let s = second.generate_stream(prompt, params).await?;
-                    Ok(self.maybe_time(second_leg, s))
+                    Ok(self.serving(second_leg, s, params))
                 }
                 None => Err(e),
             },
