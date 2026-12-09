@@ -705,7 +705,12 @@ fn is_factual_question_with_pack_matches_hindi_sentence_final_wh_phrases() {
         "बारिश कैसे होती है ?",
         // Danda, and STT output with no punctuation at all.
         "चाँद कहाँ है।",
+        "चाँद कहां है",
         "  सबसे बड़ा जानवर कौन है  ",
+        // Double danda, ellipsis, full-width question mark.
+        "तारे क्या हैं॥",
+        "गुरुत्वाकर्षण क्या है…",
+        "गुरुत्वाकर्षण क्या है？",
         // The inverted (prefix) form still matches.
         "क्या है गुरुत्वाकर्षण?",
     ] {
@@ -721,6 +726,10 @@ fn is_factual_question_with_pack_matches_hindi_sentence_final_wh_phrases() {
         "क्या हम खेल सकते हैं?",
         // A claim, not a lookup.
         "चाँद पनीर से बना है",
+        // A confusion hedge ("I don't know what this is") ends in a factual
+        // suffix but needs scaffolding, not a direct answer.
+        "मुझे नहीं पता कि यह क्या है",
+        "मुझे समझ नहीं आया कि बारिश कैसे होती है",
         "",
     ] {
         assert!(

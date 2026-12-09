@@ -912,6 +912,19 @@ fn only_the_hindi_pack_ships_factual_suffixes() {
     assert!(hindi.factual_suffixes().iter().all(|s| s.starts_with(' ')));
 }
 
+/// A suffix without its leading space would match inside a word, so the
+/// loader rejects it.
+#[test]
+fn factual_suffix_without_leading_space_is_rejected() {
+    let original = include_str!("../../prompts/hi.toml");
+    let body = original.replace("\" क्या है\",", "\"क्या है\",");
+    assert_ne!(body, original, "the fixture edit must hit the suffix list");
+    let err = TomlPromptPack::from_toml_str(Locale::Hindi, &body)
+        .err()
+        .expect("a suffix with no leading space must be rejected");
+    assert!(err.to_string().contains("factual_suffixes"), "{err}");
+}
+
 /// `load_cached` returns the same `Arc` on repeated calls. PRIMER_
 /// PROMPTS_DIR-driven test isolation is achieved by NOT setting that
 /// env var here, so the cache path is exercised.

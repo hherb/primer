@@ -17,7 +17,9 @@ use primer_core::learner::EngagementState;
 use serde::Deserialize;
 
 use super::intents::{ALL_INTENTS, intent_index, intent_key, parse_intent_key};
-use super::render::{render_template, unescape_all, unescape_braces, validate_placeholders};
+use super::render::{
+    render_template, unescape_all, unescape_braces, validate_leading_space, validate_placeholders,
+};
 use super::{PackStatus, PromptPack, VoiceStateLabels};
 
 /// `TomlPromptPack` is the only `PromptPack` impl shipped today; the
@@ -165,6 +167,10 @@ impl TomlPromptPack {
         // error because consumers render the strings without checking
         // whether they're populated.
         validate_voice_state_section(&raw.voice_state)?;
+        validate_leading_space(
+            "question_detection.factual_suffixes",
+            &raw.question_detection.factual_suffixes,
+        )?;
         validate_placeholders(
             "voice_state.listen_label",
             &raw.voice_state.listen_label,

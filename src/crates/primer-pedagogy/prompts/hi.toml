@@ -194,9 +194,12 @@ primer = "Primer"
 # the wh-phrase normally closes the sentence ("गुरुत्वाकर्षण क्या है?").
 # `factual_suffixes` carries that form: sentence-final phrases, matched
 # after trailing punctuation (? । !) is dropped. The leading space keeps a
-# match on whole words. `factual_prefixes` keeps the less common inverted
-# form ("क्या है गुरुत्वाकर्षण?"). "क्यों" (why) is left out on purpose,
-# like "why" in English: those questions stay Socratic.
+# match on whole words. "कहाँ" is also listed in the anusvara spelling
+# "कहां", which many keyboards and STT engines write. `factual_prefixes`
+# keeps the less common inverted form ("क्या है गुरुत्वाकर्षण?"). "क्यों"
+# (why) is left out on purpose, like "why" in English: those questions
+# stay Socratic. A sentence that opens with a confusion opener ("मुझे नहीं
+# पता कि यह क्या है") is not a lookup even when it ends in a suffix.
 [question_detection]
 factual_prefixes = [
     "क्या है ",
@@ -205,6 +208,7 @@ factual_prefixes = [
     "कैसे होता ",
     "कैसे होती ",
     "कहाँ है ",
+    "कहां है ",
     "कौन है ",
 ]
 factual_suffixes = [
@@ -221,6 +225,8 @@ factual_suffixes = [
     " कैसे होते हैं",
     " कहाँ है",
     " कहाँ हैं",
+    " कहां है",
+    " कहां हैं",
     " कौन है",
     " कौन हैं",
 ]

@@ -39,7 +39,9 @@ pub fn extract_active_concepts(session: &Session, last_n: usize) -> Vec<String> 
 /// wh-phrase ends the sentence — issue #315). Returns `false` if both
 /// lists are empty (e.g. for languages where neither applies — Japanese,
 /// Mandarin) and `decide_intent` falls back to the LLM-based classifier
-/// in that case.
+/// in that case. A suffix match yields to a confusion opener: "मुझे नहीं
+/// पता कि यह क्या है" ("I don't know what this is") ends like a lookup but
+/// needs scaffolding.
 ///
 /// Only a small set of opening phrases qualify in English: "what
 /// is/are/does", "what's", and "how does/do/is/are". The trailing
@@ -48,12 +50,14 @@ pub fn extract_active_concepts(session: &Session, last_n: usize) -> Vec<String> 
 /// questions are intentionally excluded — those are Socratic-richer
 /// and should not be short-circuited with a direct answer.
 pub(super) fn is_factual_question_with_pack(pack: &dyn PromptPack, text: &str) -> bool {
-    matches_opener(pack.factual_prefixes(), text) || matches_closer(pack.factual_suffixes(), text)
+    matches_opener(pack.factual_prefixes(), text)
+        || (matches_closer(pack.factual_suffixes(), text) && !is_confusion_with_pack(pack, text))
 }
 
-/// The danda, the Devanagari full stop. `char::is_ascii_punctuation`
-/// does not cover it.
-const DANDA: char = '।';
+/// Sentence-final marks `char::is_ascii_punctuation` does not cover: the
+/// danda and double danda (Devanagari full stops), the ellipsis and the
+/// full-width question mark some keyboards and STT engines emit.
+const NON_ASCII_FINAL_MARKS: [char; 4] = ['।', '॥', '…', '？'];
 
 /// True when `text`, lowercased and with trailing whitespace and
 /// punctuation dropped, ends with any phrase in `suffixes`. Empty list ⇒
@@ -61,8 +65,9 @@ const DANDA: char = '।';
 /// speech transcript with no mark at all match the same entry.
 fn matches_closer(suffixes: &[String], text: &str) -> bool {
     let lowered = text.to_lowercase();
-    let body = lowered
-        .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation() || c == DANDA);
+    let body = lowered.trim_end_matches(|c: char| {
+        c.is_whitespace() || c.is_ascii_punctuation() || NON_ASCII_FINAL_MARKS.contains(&c)
+    });
     suffixes.iter().any(|s| body.ends_with(s.as_str()))
 }
 
