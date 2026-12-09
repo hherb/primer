@@ -1,77 +1,95 @@
 # Primer — Next Session Brief
 
 **Audience:** future Claude Code session continuing work on this repo.
-**Last updated:** 2026-11-27 (UTC).
+**Last updated:** 2026-12-09 (UTC).
 
-**Open against `main` (independent; any order):**
-1. **#434** (`fix/kb-cache-cleanup-406`): closes #406.
-2. **#435** (`fix/pointless-fallback-notice-352`): #352 item 2 (the issue stays open for items 1 and 4).
-3. **#436** (`refactor/cli-main-split`): behaviour-preserving split of `primer-cli/src/main.rs`.
+**Open PRs:**
+1. **#438** (`fix/hindi-factual-suffixes-315`, against `main`): closes #315.
+2. **#439** (`deps/cookie-0.18.3`, against `main`): Dependabot alert 18, lock file only.
+3. **#440** (`fix/classifier-id-format-316`, against `main`): closes #316.
+4. **#443** (`feat/served-by-signal-352`, **stacked on #440**): #352 item 1. The issue stays open for item 4. Merge #440 first; GitHub then retargets #443 to `main`.
 
-Plus the docs PR #437 (`docs/next-session-2026-11-27`, from `main`) with this brief.
+Plus the docs PR (`docs/next-session-2026-12-09`, from `main`) with this brief.
 
 **Since the last brief:**
-- **#431, #432 and the docs PR #433 are merged** (`main` at `3f99eea`). #430 and #429 are CLOSED.
-- **The sweep and inline-test detector showed nothing new at session start.** `primer-cli/src/main.rs` (1362) was the one known oversized file, and #436 splits it.
-- **Owner decisions taken this session:** #406 = "legacy delete + copy-seed"; #352 item 2 = option (a), same kind **and** model.
+- **#434, #435, #436 and the docs PR #437 are merged** (`main` at `280299e`). #406 is CLOSED.
+- **The sweep and inline-test detector showed nothing new at session start.**
+- **Owner decisions taken this session:**
+  - **#352 item 1** = a pill on every reply the secondary backend served (failover or router choice). The CLI prints one `Note:` line each time the serving backend changes.
+  - **#316** = new id format for new rows, resume reads both formats, no schema change.
+- **Issues filed:** #441 (voice-mode reply bubbles carry the wrong turn index) and #442 (the `llamacpp` feature does not build locally with Homebrew OpenSSL 4.x).
 
 ## What we shipped this session
 
 > SHAs are branch-tip commits as pushed; squash-merge gives new ones on `main`.
 
-### #434 — `9208049`: a new KB cache starts from an existing one; the legacy file is deleted (closes #406)
-- **Bug:** since #401 each seed-corpus folder has its own cache. So a new worktree, a fresh clone, or an upgrade from the pre-#401 `<model>.db` re-embedded the whole corpus (~100 s on BGE-M3), and the old file was never deleted.
-- **Fix** (`primer-engine/src/knowledge/cache.rs`, called from `open_prepared_kb`):
-  - **Copy-seed:** a cache file that doesn't exist yet starts as a snapshot of the newest same-model cache. The top-up then re-embeds only the passages that differ and prunes the rest.
-  - **The snapshot** is the new `primer_knowledge::snapshot_db`: the source is opened read-only and copied with `VACUUM INTO` into a per-process temp file, then hard-linked into place. The link fails if the cache appeared meanwhile, so a concurrent start is never clobbered.
-  - **Legacy delete:** once a hashed cache is ready, the legacy `<model>.db` beside it (and its `-journal`) is deleted. By then it has already seeded the new cache.
-  - **Both steps are soft** (they log a `warn!` on failure).
-  - **Not done (owner decision):** other folders' caches are kept. README and CLAUDE.md say `~/.primer/kb/` is safe to delete.
-- **Tests:**
-  - 2 `snapshot_db` tests in `primer-knowledge`.
-  - 3 end-to-end tests in `primer-engine/src/knowledge/tests.rs`: only the diff is embedded, the source is untouched, another model's cache is never the source, the legacy file seeds and is then deleted, and an unhashed cache keeps its own file.
-  - 3 pure name-parsing tests.
-- **Mutation-checked:** removing the copy-seed call fails 2 tests; removing the legacy delete fails 1.
+### #438 — `5f73670`: sentence-final Hindi factual questions get a direct answer (closes #315)
+- **Bug:** Hindi is verb-final, so a child's factual question usually *ends* with the question phrase ("सूरज क्या है"). The pack's `factual_prefixes` only matched the rarer inverted form, so most Hindi factual questions never routed to `DirectAnswer`.
+- **Fix:**
+  - **New optional pack key** `factual_suffixes` in `[question_detection]` (`#[serde(default)]`, so the other packs need no edit), and a new required trait method `PromptPack::factual_suffixes()`.
+  - **New matcher** `matches_closer` in `prompt_builder/intent.rs`: it lowercases the text, trims trailing whitespace, ASCII punctuation and the danda (`।`), then checks `ends_with`. `is_factual_question_with_pack` is now "opener **or** closer".
+  - **`hi.toml` ships 15 suffixes** (` क्या है`, ` कैसे काम करता है`, ` कहाँ है`, ` कौन है` and their gender/number forms). The prefixes stay, because the inverted form still works.
+  - **Size:** three copies of an unescape loop in `toml_pack.rs` became one `render::unescape_all`, which keeps the file at 481 lines.
+- **Tests:** 3 new (matcher on Hindi phrases, the end-to-end `DirectAnswer` route, and `only_the_hindi_pack_ships_factual_suffixes`). 221 `primer-pedagogy` tests pass.
+- **Docs:** the `decide_intent` test counts are now 41 / 72 in CLAUDE.md, ROADMAP.md and `docs/devel/03-inference-and-pedagogy.md`.
 
-### #435 — `ba38cc6`: an identical fallback is a `BackendNotice` (#352 item 2)
-- **New notice:** `BackendNotice::FallbackIdentical { fallback, fallback_model }`, returned with a `Wrapped` build on **both** the fallback and the router paths, when the fallback has the same kind **and** the same resolved model.
-  - A model-less leg (stub) matches on kind alone.
-  - The same kind with a different model reports nothing.
-  - It replaces the kind-only `tracing::warn!` on the fallback path; the router path had no check before.
-- **The CLI and GUI already render notices generically** (`Warning:` line, `#backend-notice-banner`), so neither needed a code change.
-- **Size split:** `BackendNotice`, its `Display` and `served_identity` moved verbatim to the new `wiring/notice.rs`, so `backend.rs` is 451 lines (it would have been 542 with the new code; main has 489). The `pub` surface is unchanged.
-- **Mutation-checked:** a kind-only rule fails 2 tests.
+### #439 — `1e0e458`: cookie 0.18.1 → 0.18.3 (Dependabot alert 18)
+- **Lock file only** (`cargo update -p cookie --precise 0.18.3`). `cookie` is a transitive dependency of tauri/wry; the advisory does not apply to how the app uses it.
+- **Checked:** `cargo test -p primer-gui` (259 pass).
 
-### #436 — `d628bc3`: `primer-cli/src/main.rs` split (1362 → 386)
-- **New files:** `cli.rs` (the clap `Cli`, re-exported as `crate::Cli`), `setup/{inference,session,embedder}.rs` (one startup step each, returning `Inference` / `SessionSetup` / `Option<Arc<dyn Embedder>>`), `repl.rs` (the text loop).
-- **Verified** with the usual recipe:
-  - The anchors were asserted, and the pieces rebuild the original.
-  - The multiset line diff shows only the wrappers, imports, `pub(crate)` and four intended body edits.
-  - 24 tests before and after.
-  - Clippy is clean on 8 feature arms, and a stub REPL smoke run behaves as before.
+### #440 — `42b9aae`: the engagement classifier's id names the backend; old rows stay readable (closes #316)
+- **Bug:** the engagement classifier stored `llm:<model>` while the extractor and comprehension classifier stored `llm:<backend>:<model>`. Two backends serving the same model name were indistinguishable in `turn_classifications`.
+- **Fix:**
+  - **New rows** get `llm:<backend>:<model>` (`LlmEngagementClassifier::identifier`).
+  - **Old rows stay readable:** a new trait default `EngagementClassifier::legacy_identifier() -> Option<&str>` (`None` by default; the LLM classifier returns `llm:<model>`). On resume, `DialogueManager::load_assessment_history` reads the current-id rows first and, when there are fewer than `history_depth`, fills up with legacy-id rows placed before them.
+  - **No schema change** and no rewrite of stored rows.
+- **Tests:** `identifier_names_backend_and_model` (classifier) and `resume_session_rehydrates_rows_stored_under_the_legacy_identifier` (DM). The id assertions in `primer-engine` and `primer-gui` wiring tests were updated.
+- **Mutation-checked:** removing the legacy read fails the resume test.
+
+### #443 — `9351b16` + `1b57211`: every reply the secondary backend served is marked (#352 item 1)
+- **Bug:** when a `FallbackBackend` or `RouterBackend` served a turn from its secondary leg, only a `tracing::warn!` said so. With a dead local server, every turn went to the cloud while the GUI still showed the local backend.
+- **Fix, bottom up:**
+  - **`primer-core`:** `ServedBySlot` (an `Arc<Mutex<Option<String>>>` with `record` / `clear` / `get`) and a new `GenerationParams.secondary_served: Option<ServedBySlot>` (`#[serde(skip)]`). `GenerationParams::report_secondary_served(name)` writes to the slot when one is set.
+  - **`primer-inference`:** `FallbackBackend` reports after a successful failover; `RouterBackend` reports through a new `serving(leg, stream, params)` helper whenever the secondary leg serves.
+  - **`primer-pedagogy`:** the `DialogueManager` owns one slot, passes it on the main inference call only, and clears it before each attempt, on a failed turn, and on `resume_session`. `last_secondary_served() -> Option<String>` reads it.
+  - **GUI:** `TurnSignals.served_by`. After `primer://turn_complete` and `primer://voice/response_complete`, `app.js` marks the row that just finished streaming with a `via <backend>` pill (`markServedBy`, idempotent).
+  - **CLI:** the pure `served_by_note(before, now)` prints one `Note:` line on stderr when the serving backend changes, in either direction.
+- **Tests:** 3 slot tests in `primer-core`; one per decorator; `last_secondary_served_follows_the_leg_that_served_each_reply` (DM); `read_signals_names_the_fallback_backend_that_served_the_reply` (GUI, an ollama primary at `http://127.0.0.1:1` plus a stub fallback); the `served_by_contract.rs` JS contract test; `served_by_note` (CLI).
+- **Mutation-checked:** both clearing points in the DM.
+- **Smoke run on the real binary:** three fallback turns print the note exactly once; a plain run prints none.
+- **Not done:** see the risks below. #352 item 4 is untouched.
 
 ### Checks run
-- **#434:** `cargo test -p primer-engine -p primer-knowledge -p primer-gui` (129 / 51 / 259); clippy + rustdoc on both crates; fmt.
-- **#435:** `cargo test -p primer-engine -p primer-gui -p primer-cli`; clippy + rustdoc on `primer-engine`.
-- **#436:** see above.
-- **Not run locally:** the full workspace test pass and the Android cross-compile (CI runs both).
-- **CI at close:** all checks green on #434, #435 and #436.
+- **#438:** `cargo test -p primer-pedagogy`; clippy, rustdoc, fmt.
+- **#440:** tests on `primer-classifier`, `primer-pedagogy`, `primer-engine`, `primer-gui`.
+- **#443:**
+  - `cargo test --workspace` before the rebase: 1561 pass, 0 fail.
+  - After the rebase onto #440: 1084 pass across the 7 touched crates; workspace clippy and fmt clean.
+  - Clippy feature arms: `primer-inference` `qnn` and `llamacpp` (with the #442 workaround), `primer-gui` `speech` and `android-native`, `primer-cli` `speech`.
+  - Rustdoc on the 5 crates with new docs.
+- **Not run locally:** the Android cross-compile (CI runs it).
+- **CI at close:** all 12 checks green on #438, #439 and #440. On #443, 3 checks had passed and 4 were still running after the retarget onto #440's branch; re-check with `gh pr checks 443`.
 
 ### Per-session sweep
 - **Inline-test detector:** clean.
-- **Oversized production files:** `primer-speech/src/macos/stt.rs` 504, `primer-inference/src/cloud.rs` 503. `primer-cli/src/main.rs` is 386 after #436.
-- **Local gotcha:** `primer-gui`'s build script panicked with a seed dir under an old session's scratchpad worktree (`…/wt427/data/seed`), a stale build-script artefact. `cargo clean -p primer-gui` fixed it (it removed 20 GiB).
+- **Oversized production files:** `primer-speech/src/macos/stt.rs` 504, `primer-inference/src/cloud.rs` 503. Unchanged.
 
 ## What's next (concrete acceptance criteria)
 
-### 0. Owner review/merge: #434, #435, #436, then the docs PR
-- **Acceptance:** CI green on each; after #434 merges, `gh issue view 406 --json state` shows CLOSED.
-- **Overlaps:** #434, #435 and #436 all edit CLAUDE.md, but different bullets (#436's "Hybrid retrieval is default-on" edit sits two lines above #434's RRF-bullet edit). After the first merges, check the others still merge (`gh pr view <N> --json mergeable`).
+### 0. Owner review/merge: #440, then #443; #438 and #439 in any order; then the docs PR
+- **Acceptance:** CI green on each. After the merges, `gh issue view 315 --json state` and `gh issue view 316 --json state` show CLOSED. #352 stays open for item 4.
+- **Order:** #443 is stacked on #440. After #440 is squash-merged, GitHub retargets #443 to `main`; check `gh pr view 443 --json mergeable,baseRefName`. If it conflicts: `git rebase --onto origin/main fix/classifier-id-format-316 feat/served-by-signal-352`, then `git push --force-with-lease`.
+- **Overlaps:** #438, #440 and #443 all edit CLAUDE.md. #440 and #443 edit the same bullet (the fallback one), which the stacking already handles; #438 edits two other bullets. #438 and #443 both edit ROADMAP.md, on different lines.
 
 ### 1. Sweep + inline-test detector: re-run EVERY session
 Commands are in the resume block.
 
-### 2. Hear #427 (+ #431, #432) on real hardware (owner)
+### 2. See #443's pill in a real webview (owner)
+- **Text mode:** `cargo run -p primer-gui`, then Settings → Inference backend: Ollama with server URL `http://127.0.0.1:1`, Fallback backend `stub`. Start a session and send two messages. Each reply bubble should carry a small `via …` pill.
+- **Voice mode** (`--features speech`): the same config. The reply bubble should get the pill, and the bubble should stop looking "in progress" when the reply ends (the voice listener now finalises it; see the risks).
+- **CLI:** `cargo run --bin primer -- --backend ollama --model x --ollama-url http://127.0.0.1:1 --fallback-backend stub --embedder-backend none --no-persist` prints one `Note:` line on the first reply and none after.
+
+### 3. Hear #427 (+ #431, #432) on real hardware (owner)
 - **Desktop:** `cargo run -p primer-gui --features speech` → Voice mode → ask a two-sentence question. The first sentence should start ~1.2 s after you stop, while the bubble is still filling. Press Stop mid-reply: speech stops after the current phrase, and the next question still gets an answer (#423).
 - **Also check:** "bye" ends voice mode with no reply. macOS-native CLI: still faster to first audio.
 - **#431:** a reply with a blank line between paragraphs should pause there instead of running on.
@@ -79,19 +97,32 @@ Commands are in the resume block.
 - **Tune `MIN_THINK_HOLD`** (1.2 s) and `STREAM_TAIL_FLUSH_IDLE` (300 ms) if needed.
 - **Android (#260 checklist):** per-phrase speak + session-held `speaking` flag.
 
-### 3. #325 stage 4 (optional): `clear_speaker` hook
-- `LoopBackends` gets an optional `clear_speaker` that empties the ringbuf, so a Stop silences at once.
-- **Acceptance:** a mock test where a cancel between phrases calls `clear_speaker` before the drain hook. Owner call after item 2.
+### 4. Bugs filed this session (host-completable; TDD each)
+- **#441: voice-mode reply bubbles carry the voice loop's 0-based counter in `data-turn-index`,** not the session turn index, so click-to-scroll from the sidebar's turn list lands on the wrong bubble.
+  - **Acceptance:** `primer://voice/response_complete` carries the true session indices, the bubbles use them, and a contract test pins it.
+- **#442: `--features llamacpp` does not build on macOS with Homebrew OpenSSL 4.x** (llama.cpp's bundled cpp-httplib fails to compile against it).
+  - **Decide first:** document the workaround, set `CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=ON` in `.cargo/config.toml` `[env]`, or bump `llama-cpp-2`.
+  - **Acceptance:** `cargo clippy -p primer-inference --features llamacpp --all-targets -- -D warnings` passes on this machine with no extra environment variable, or the README says which variable to set.
 
-### 4. Manual first-run GUI check for PR #396 (owner)
+### 5. #352 item 4: an overridden subsystem's runtime failures are log-only
+- **The issue's text:** a subsystem override pointing at a dead server (`--classifier-backend ollama --classifier-model x` with ollama not running) builds fine, then soft-fails on every turn with only a `tracing::warn!`. Engagement, concepts and comprehension silently stop being recorded.
+- **Earlier briefs described item 4 wrongly** as "mislabelled classifier rows from before #363". That is a separate carried risk, not part of #352.
+- **Design note first.** Two options from the issue: reuse the per-turn signal (#443's `TurnSignals` is the obvious carrier), or count consecutive soft-fails and show a notice past a threshold (the threshold goes in `primer_core::consts`).
+- **Acceptance:** a GUI session whose classifier points at a dead server shows a visible notice within a few turns, and the CLI prints a `Warning:`; a single transient failure shows nothing.
+
+### 6. Optional follow-ups to #443 (owner call)
+- **CLI `--speech`:** the voice loop prints no note when the secondary serves.
+- **Pills are not persisted:** a resumed session shows no pills on old replies. Persisting needs a per-turn column (a lookup table, per the schema rule).
+- **`cloud-preferred` mode** puts a pill on every reply. If that is noise, mark only replies the *non-preferred* leg served.
+
+### 7. #325 stage 4 (optional): `clear_speaker` hook
+- `LoopBackends` gets an optional `clear_speaker` that empties the ringbuf, so a Stop silences at once.
+- **Acceptance:** a mock test where a cancel between phrases calls `clear_speaker` before the drain hook. Owner call after item 3.
+
+### 8. Manual first-run GUI check for PR #396 (owner)
 `mv ~/.primer/kb ~/.primer/kb.bak`, launch the GUI, Start new → Save & start; the button should count "… 0 / 91" upward.
 
-### 5. Other bugs (host-completable; TDD each)
-- **#352 item 1:** a per-turn "served by" signal when a `FallbackBackend` / `RouterBackend` fails over mid-session. It needs a design note first: a turn-complete payload field plus a GUI pill or banner.
-- **#352 item 4:** mislabelled classifier rows from before #363. Design note first; related to #316 (the id-format migration).
-- **Older:** #315 (Hindi SOV prefixes), #316. Run `gh issue list`; read each before starting.
-
-### 6. Production-code splits (owner-approved lane, all feature-gated, so dual-verify)
+### 9. Production-code splits (owner-approved lane, all feature-gated, so dual-verify)
 - `stt.rs` (504) and `cloud.rs` (503) are marginal; split only if an edit grows them.
 - **Optional follow-up to #436:** `setup/inference.rs`, `setup/session.rs` and `setup/embedder.rs` still call `std::process::exit` on user errors. Returning `anyhow` errors would make them testable, but it changes the exit codes (2 for router errors).
 - **Recipe that worked for #409 / #416 / #425 / #436:**
@@ -113,7 +144,26 @@ Commands are in the resume block.
 
 ## Open decisions / risks
 
-### This session (#434, #435, #436)
+### This session (#438, #439, #440, #443)
+- **#438: the suffix list has not been reviewed by a native speaker.** The Hindi pack is still `preview`; the `REVIEW` comment in `hi.toml` says so.
+- **#438: a statement that ends in a listed phrase gets `DirectAnswer`** ("मुझे पता है कि सूरज क्या है", "I know what the sun is"). It then skips `ProbeReasoning`. Rare.
+- **#438: only whitespace, ASCII punctuation and the danda are trimmed.** A trailing emoji or a full-width `？` defeats the match, and the question takes the normal Socratic route.
+- **#439: nothing but the lock file changed.**
+- **#440: legacy-id rows are treated as older than every current-id row.** That is true for a session that moved from an old build to a new one. It is wrong only if an old binary writes to the same session afterwards (there is a `shortcut:` comment in `load_assessment_history`).
+- **#440: the id is longer** wherever it is shown (the CLI's `Engagement classifier:` line, the GUI sidebar).
+- **#440: offline queries over `turn_classifications` must accept both id shapes** for sessions that span the change.
+- **#440: the id is fixed at construction from `backend.name()`.** For a classifier that shares the wrapped main backend, that is the primary's name, also on a turn the secondary served.
+- **#443: the pill has not been seen in a real webview.** The logic was run under node with a fake DOM, and the Rust side is tested (item 2).
+- **#443: the voice-mode `response_complete` listener now calls `finaliseStreamingBubble`.** Before, it only refreshed the sidebar. This is what lets the pill find the finished row, but it is a behaviour change in voice mode that nobody has watched.
+- **#443: the pill marks "the row that just finished streaming", not a turn index,** because voice-mode rows carry the wrong index (#441). If #441 is fixed, an index lookup becomes possible but is not needed.
+- **#443: the pill shows the secondary's `name()`,** which for some backends is a kind and for others includes the model.
+- **#443: under `cloud-preferred`, every reply gets a pill** (the secondary serves by design).
+- **#443: pills are not persisted** and the CLI `--speech` loop prints nothing (item 6).
+- **#443: subsystem calls never set the slot,** so a classifier call that fails over is not reported. That is #352 item 4's territory.
+- **#443: `GenerationParams` gained a non-serialised field.** Every full struct literal needed `secondary_served: None`; prefer `..Default::default()` in new code.
+- **#442: local `llamacpp` builds need a workaround** until it is fixed: `cargo clean -p llama-cpp-sys-2`, then prefix the cargo command with `CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=ON`. CI is unaffected.
+
+### From #434–#436 (merged)
 - **#434: other folders' caches still accumulate,** one per folder ever used (a few MB each), by owner choice. Only the legacy `<model>.db` is deleted.
 - **#434: a copied cache carries every locale of its source.** Each locale is topped up and pruned the first time it is opened, so another folder's DE passages sit in the copy until a DE session starts.
 - **#434: "newest" means the newest mtime.** That is usually the most recently embedded cache, but a cache that was only opened (nothing written) keeps its old mtime.
@@ -192,7 +242,7 @@ Commands are in the resume block.
 - **#362's pin covers `build_classifier` only.** Extractor and comprehension were already pinned by their ids.
 
 ### From #405 (merged; #401)
-- **Upgrade cost:** fixed by #434 (still open). The legacy `<model>.db` seeds the new hashed cache and is then deleted.
+- **Upgrade cost:** fixed by #434. The legacy `<model>.db` seeds the new hashed cache and is then deleted.
 - **Orphans accumulate**, one per seed dir ever used (a few MB each). #434 deletes only the legacy `<model>.db` and makes a new folder's first run cheap (copy-seed).
 - **A moved checkout or a renamed app bundle is a new folder**, so it costs one full re-embed.
 - **No seed files found** falls back to `<model>.db`, the legacy name.
@@ -244,7 +294,7 @@ Commands are in the resume block.
 - **#374:** a corrupt `embedding_models` row is a hard retrieval error (intended).
 - **#369 residual:** a session-build failure after the close still loses the text session (`shortcut:` in `start.rs`).
 - **#370:** v9 drop/rename runs with `foreign_keys = ON`.
-- **Mislabelled rows from before #363** keep the wrong id (#352 item 4).
+- **Mislabelled rows from before #363** keep the wrong id. This is not #352 item 4 (see item 5 above).
 - **#360 permissions:** existing `0644` DB files are protected only by the `0700` parent; Windows and Android are untouched.
 - **GUI logging:** rotation only at startup; the log may hold child text.
 - **Notice text is English-only** and operator-facing.
@@ -262,6 +312,15 @@ Commands are in the resume block.
 
 ## Patterns to reuse, not reinvent
 
+- **Reporting something back from inside a decorator (new, #443):** put a shared out-slot in `GenerationParams` (`ServedBySlot`, `#[serde(skip)]`) that only the caller who cares sets. A getter on the backend would not work: the subsystems share the same wrapped `Arc`, so their calls would overwrite the answer. A field on `TokenChunk` would have touched 39 struct literals across feature-gated crates. Clear the slot before each attempt and on a failed turn, and mutation-check both.
+- **Marking the bubble a reply landed in (new, #443):** capture `currentReplyRow()` *before* `finaliseStreamingBubble`, then pass the row to the async sidebar refresh. Do not look the row up by `data-turn-index`: voice-mode rows carry the wrong index (#441).
+- **Simulating a failover end to end (new, #443):** an ollama primary at `http://127.0.0.1:1` (connection refused at once) plus `--fallback-backend stub`. It works in a GUI test config and as a CLI smoke run, with no mock server.
+- **Stacking a PR after the fact (new):** `git rebase <other-branch>`, resolve, `git push --force-with-lease`, `gh pr edit <N> --base <other-branch>`, and add "merge #X first" to the body. After a conflict in a long single-line bullet (CLAUDE.md), take one side whole and re-apply the other side's sentence with a script; hand-merging the line is error-prone. Check `git diff --check` before `rebase --continue`: a leftover marker makes the continue fail.
+- **An optional prompt-pack key (new, #438):** `#[serde(default)]` on the section field means the other packs need no edit. Add a test that pins which packs ship the key (`only_the_hindi_pack_ships_factual_suffixes`), so a future pack adds it on purpose.
+- **Changing a stored id format without a migration (new, #440):** add a trait default returning the old id (`legacy_identifier() -> Option<&str>`), and have the one reader that cares query both. Check whether treating the old rows as older is true for every writer; say so in a `shortcut:` comment when it is an assumption.
+- **A one-package lock bump (new, #439):** `cargo update -p <crate> --precise <version>`, then `git diff --stat` must show `Cargo.lock` only and one changed package. (The "do not run `cargo update -p`" warning below is about a vendored `[patch]` crate, where it re-resolved unrelated packages.)
+- **Rustdoc reads `<word>` in a doc comment as an HTML tag (new):** `"via <backend>"` failed the `-D warnings` gate with "unclosed HTML tag". Put it in backticks.
+- **Never use `cargo run` under a scratch `HOME` (new):** rustup then installs the pinned toolchain into the scratch home. Build first, and run the built binary (`src/target/debug/primer`) under the scratch `HOME`; or keep the real `HOME` and pass `--no-persist`.
 - **Copying a SQLite file safely (new, #434):** use `VACUUM INTO` on a `SQLITE_OPEN_READ_ONLY` connection (`primer_knowledge::snapshot_db`), not `fs::copy`, which can tear while another process writes. Write into a per-process temp file, then `std::fs::hard_link` it into place: unlike `rename`, a hard link fails if the target exists, so a concurrent winner's open file is never replaced.
 - **Splitting a long `async fn` (new, #436):** move each block into a `fn(cli: &Cli) -> Struct`, where the struct's fields have the same names as the old locals, and destructure at the call site (`let Inference { backend, notice, .. } = build_inference(&cli).await;`). The rest of the body needs no edit. Watch for moves out of the owned struct (`cli.session_db` → `.clone()`) and `&cli` → `cli`.
 - **A notice for a misconfiguration that still works (new, #435):** keep the rule a pure `fn(..) -> bool` tested on its own, and build the notice only in the `Wrapped` arm, so a real degradation (`FallbackDropped` / `PrimaryUnavailable`) still wins.
@@ -293,7 +352,7 @@ Commands are in the resume block.
 - **Syncing derived rows against a source of truth (new):** before adding a hash column + schema bump, check whether the stored row already holds what you would hash. #392 compared stored `(source, text)` directly. Deleting from an external-content FTS5 table needs the old values: `INSERT INTO t(t, rowid, …) VALUES('delete', rowid, …)` (`LocaleSql::delete_fts`).
 - **Splitting a lib.rs by byte offsets (new):** slice the file at two unique doc-comment anchors in Python, write the pieces to new files with their own `use` lines, add `mod x; pub use x::*;`, then `cargo build` to find the stale imports. Compare test counts with `git stash -u` / `stash pop`.
 - **Progress from a long Rust step to the webview (new):** pass `&mut (dyn FnMut(..) + Send)` down the call chain (it keeps the Tauri command future `Send`). The command closes over `&AppHandle<R>` and calls `app.emit(CONST, payload)`. Test it with `tauri::test::mock_app()` + `app.listen(CONST, ..)`, then call the generic command with `app.handle().clone(), app.state()`. Rust listeners fire synchronously, so assert straight after the `await`.
-- **Smoke-running the real CLI without touching the owner's home (new):** make a scratch `HOME`, symlink `~/Library/Caches/primer` into `$HOME/Library/Caches/primer` (so BGE-M3 isn't re-downloaded: `dirs::cache_dir` follows `$HOME`), and set `PRIMER_SEED_DIR=/Users/hherb/src/primer/data/seed`. A directly-run binary has no `CARGO_MANIFEST_DIR`, so without it seed discovery finds nothing. Grep `RUST_LOG=primer=info,primer_kb_load=info,primer::retrieval=debug` for `ready` / `reembedding` / `gate`.
+- **Smoke-running the real CLI without touching the owner's home (new):** build first and run the built binary, never `cargo run` (see above). Make a scratch `HOME`, symlink `~/Library/Caches/primer` into `$HOME/Library/Caches/primer` (so BGE-M3 isn't re-downloaded: `dirs::cache_dir` follows `$HOME`), and set `PRIMER_SEED_DIR=/Users/hherb/src/primer/data/seed`. A directly-run binary has no `CARGO_MANIFEST_DIR`, so without it seed discovery finds nothing. Grep `RUST_LOG=primer=info,primer_kb_load=info,primer::retrieval=debug` for `ready` / `reembedding` / `gate`.
 - **GUI tests must not use the default embedder (new):** `GuiConfig::default()` picks fastembed on a default build, and since #394 a session build then embeds the whole corpus (~100 s per test). Set `cfg.embedder.kind = "none"` in any test config that builds a session, or use a `StubEmbedder` when the KB is under test (`stage_tests.rs::knowledge_base_with_embedder_*`). A `primer-gui` test run over ~10 s is the symptom.
 - **Old-behaviour baseline for the stopword filter (new):** open a KB under `Locale::Hindi` (empty list) and `load_jsonl` the EN seed files into it. That gives the pre-#386 ranking side by side with the filtered one in a single probe run.
 - **Before/after sweep numbers (new):** `git stash -u` → run the `#[ignore]`'d sweep → `git stash pop`. To see which `KNOWN_FAILING_*` entries now pass, empty the list temporarily (perl), run `retrieval_quality`, then restore from a scratchpad backup.
@@ -336,7 +395,8 @@ Commands are in the resume block.
 
 ```bash
 cd /Users/hherb/src/primer && git status --short && git checkout main && git pull --ff-only && git log --oneline -8 && gh pr list --state open
-# Open at close: #434 (#406), #435 (#352 item 2), #436 (CLI split), docs PR — independent. After merge: gh issue view 406 --json state
+# Open at close: #438 (#315), #439 (cookie), #440 (#316), #443 (#352 item 1, stacked on #440: merge #440 first), docs PR.
+# After merge: gh issue view 315 --json state; gh issue view 316 --json state; gh pr view 443 --json mergeable,baseRefName
 S=/private/tmp/primer-scratch; mkdir -p "$S"   # or the session's scratchpad dir
 
 # === Oversized-file sweep + inline-test detector (re-verify EVERY session) ===
@@ -344,6 +404,16 @@ cd /Users/hherb/src/primer/src
 find crates -name '*.rs' -not -path '*/vendor/*' -not -name 'tests.rs' | xargs wc -l | awk '$1>500 && $2!="total"' | sort -rn
 for f in $(find crates -name '*.rs' -not -path '*/vendor/*' -not -name 'tests.rs' | xargs wc -l | awk '$1>500 && $2!="total"{print $2}'); do \
   awk '/#\[cfg\(test\)\]/{ln=NR} ln && NR==ln+1 && /^[[:space:]]*mod .*\{/{print FILENAME" inline mod @"NR}' "$f"; done
+
+# === #438 / #440 / #443 regression checks (the tests exist on main only after those PRs merge) ===
+~/.cargo/bin/cargo test -p primer-pedagogy --lib -- hindi factual_suffixes legacy_identifier last_secondary_served
+~/.cargo/bin/cargo test -p primer-classifier --lib identifier_names_backend_and_model
+~/.cargo/bin/cargo test -p primer-inference --lib the_slot_names
+~/.cargo/bin/cargo test -p primer-core --lib gen_params
+~/.cargo/bin/cargo test -p primer-gui --lib -- served_by read_signals
+~/.cargo/bin/cargo test -p primer-cli served_by_note
+# === #442 workaround: llamacpp arm on macOS with Homebrew OpenSSL 4.x ===
+~/.cargo/bin/cargo clean -p llama-cpp-sys-2 && CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=ON ~/.cargo/bin/cargo clippy -p primer-inference --features llamacpp --all-targets -- -D warnings
 
 # === #434 / #435 / #436 regression checks ===
 ~/.cargo/bin/cargo test -p primer-engine --lib -- knowledge:: build_main_backend
@@ -391,6 +461,7 @@ for spec in "-p primer-speech --features voice-loop,silero,whisper,piper,cpal,su
 
 ## Reporting back
 
-- **#434:** a new copy of the project, or the first start after an upgrade, used to spend about a minute and a half rebuilding the knowledge library from scratch, and left the old copy on disk forever. It now starts from the library already on the machine, rebuilds only what changed, and deletes the old copy. Closes #406.
-- **#435:** setting the backup AI to the very same server and model as the main one quietly gave no protection. The app now says so in its warning banner. Part of #352.
-- **#436:** the command-line program's 1,362-line main file is now split into seven smaller files, with nothing changed for users.
+- **#438:** in Hindi, a child's "what is …?" question ends with the question words instead of starting with them, so the Primer mostly failed to recognise it as a plain factual question. It now does, and answers directly before asking its own question. The word list still needs a native speaker's review. Closes #315.
+- **#439:** a security update for one third-party library. Nothing changes for users.
+- **#440:** the record of each engagement reading now says which AI server produced it, not only which model. Readings stored before the change are still used when a session is resumed. Closes #316.
+- **#443:** when the backup AI answers instead of the main one, the reply now carries a small "via …" label in the app, and the command-line program prints a one-line note when the serving AI changes. Before, nothing on screen showed it. Part of #352. Nobody has looked at the label in the running app yet.
