@@ -188,7 +188,7 @@ impl SqliteSessionStore {
             primer_core::rrf::fuse(&[bm25_keys.as_slice(), vec_keys.as_slice()], params.rrf_k);
 
         let mut by_key: std::collections::HashMap<String, Turn> = std::collections::HashMap::new();
-        for (id, t) in bm25.into_iter().chain(vec_hits.into_iter()) {
+        for (id, t) in bm25.into_iter().chain(vec_hits) {
             by_key.entry(id.to_string()).or_insert(t);
         }
         let mut out = Vec::with_capacity(params.final_top_k);

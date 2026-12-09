@@ -215,17 +215,17 @@ where
         // Server ignored the Range header (responded 200 to our 206
         // request) — the existing partial bytes are stale; drop them
         // before opening with truncate.
-        if let Err(e) = tokio::fs::remove_file(&partial).await {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                tracing::warn!(
-                    "failed to remove stale partial {} before restart: {e}",
-                    partial.display(),
-                );
-                return Err(DownloadError::Io(format!(
-                    "rm stale partial {}: {e}",
-                    partial.display()
-                )));
-            }
+        if let Err(e) = tokio::fs::remove_file(&partial).await
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(
+                "failed to remove stale partial {} before restart: {e}",
+                partial.display(),
+            );
+            return Err(DownloadError::Io(format!(
+                "rm stale partial {}: {e}",
+                partial.display()
+            )));
         }
     }
 
@@ -286,15 +286,14 @@ where
             Ok(())
         }
         Err(e) => {
-            if matches!(e, DownloadError::Oversize { .. }) {
-                if let Err(rm_err) = tokio::fs::remove_file(&partial).await {
-                    if rm_err.kind() != std::io::ErrorKind::NotFound {
-                        tracing::warn!(
-                            "download failed ({e}); also failed to clean up tainted partial {}: {rm_err}",
-                            partial.display(),
-                        );
-                    }
-                }
+            if matches!(e, DownloadError::Oversize { .. })
+                && let Err(rm_err) = tokio::fs::remove_file(&partial).await
+                && rm_err.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(
+                    "download failed ({e}); also failed to clean up tainted partial {}: {rm_err}",
+                    partial.display(),
+                );
             }
             Err(e)
         }
@@ -310,12 +309,11 @@ fn map_reqwest_err(e: reqwest::Error) -> DownloadError {
 }
 
 fn resolve_bytes_total(resp: &reqwest::Response, offset: u64) -> Option<u64> {
-    if let Some(cr) = resp.headers().get(reqwest::header::CONTENT_RANGE) {
-        if let Ok(s) = cr.to_str() {
-            if let Some(total) = parse_content_range_total(s) {
-                return Some(total);
-            }
-        }
+    if let Some(cr) = resp.headers().get(reqwest::header::CONTENT_RANGE)
+        && let Ok(s) = cr.to_str()
+        && let Some(total) = parse_content_range_total(s)
+    {
+        return Some(total);
     }
     let cl = resp.content_length()?;
     if resp.status() == reqwest::StatusCode::PARTIAL_CONTENT {

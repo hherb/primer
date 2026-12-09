@@ -78,7 +78,7 @@ Every cargo command runs from `src/` (the workspace root) as `~/.cargo/bin/cargo
        `cargo clippy -p primer-cli --features speech,macos-native --all-targets -- -D warnings`.
      - **`cargo build (aarch64-linux-android)`:**
        - Run `../scripts/check-ort-sys-android-cfg.sh` first.
-       - `rustup target add aarch64-linux-android --toolchain 1.88`.
+       - `rustup target add aarch64-linux-android --toolchain 1.100`.
        - Export the four NDK vars the "Export NDK toolchain env" step writes (`CC_`/`CXX_`/`AR_aarch64_linux_android`,
          `CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER`, all API 24). On macOS, point them at the local NDK's
          `toolchains/llvm/prebuilt/darwin-x86_64/bin`.
@@ -92,7 +92,7 @@ Every cargo command runs from `src/` (the workspace root) as `~/.cargo/bin/cargo
      status. Fix the root cause, using TDD where it is a code bug. Confirm the fix passes locally, commit
      with a message naming the CI failure, push, and loop again.
    - **Linux-only failures** (CI is `ubuntu-latest` and macOS passes locally): reproduce in Docker
-     (`rust:1.88-bookworm`, plus the apt packages from the "Install Tauri Linux system deps" step; start
+     (`rust:1.100-bookworm`, plus the apt packages from the "Install Tauri Linux system deps" step; start
      the daemon with `open -a Docker`). Don't guess.
    - **A head-commit job that is CANCELLED or timed out with no log** was not superseded. The runner was
      killed or hit `timeout-minutes` (the macOS job caps at 30). Treat it as a code bug, such as a hung

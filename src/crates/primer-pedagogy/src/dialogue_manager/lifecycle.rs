@@ -91,10 +91,10 @@ impl DialogueManager {
             concepts: vec![],
         });
 
-        if let Some(ref store) = self.storage {
-            if let Err(e) = store.save_session(&self.session).await {
-                tracing::warn!("session save failed: {e}");
-            }
+        if let Some(ref store) = self.storage
+            && let Err(e) = store.save_session(&self.session).await
+        {
+            tracing::warn!("session save failed: {e}");
         }
         if let Some(ref ls) = self.learner_store {
             // Lifecycle event: save unconditionally to materialise the row,
@@ -173,10 +173,10 @@ impl DialogueManager {
             }
         }
 
-        if let Some(ref store) = self.storage {
-            if let Err(e) = store.save_session(&self.session).await {
-                tracing::warn!("session save failed during resume: {e}");
-            }
+        if let Some(ref store) = self.storage
+            && let Err(e) = store.save_session(&self.session).await
+        {
+            tracing::warn!("session save failed during resume: {e}");
         }
         if let Some(ref ls) = self.learner_store {
             // Lifecycle event: save unconditionally, reset dirty.

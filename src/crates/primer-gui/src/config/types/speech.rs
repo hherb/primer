@@ -115,17 +115,14 @@ impl SpeechSettings {
     /// `skip_serializing`). It is reachable only by hand-editing
     /// `gui-config.json`, where the legacy-wins behaviour is acceptable.
     pub fn resolve_backends(&self) -> (SttBackend, TtsBackend) {
-        if let Some(legacy) = self.backend {
-            if self.stt_backend == SttBackend::default()
-                && self.tts_backend == TtsBackend::default()
-            {
-                return match legacy {
-                    SpeechBackend::WhisperPiper => (SttBackend::Whisper, TtsBackend::Piper),
-                    SpeechBackend::MacosNative => {
-                        (SttBackend::MacosNative, TtsBackend::MacosNative)
-                    }
-                };
-            }
+        if let Some(legacy) = self.backend
+            && self.stt_backend == SttBackend::default()
+            && self.tts_backend == TtsBackend::default()
+        {
+            return match legacy {
+                SpeechBackend::WhisperPiper => (SttBackend::Whisper, TtsBackend::Piper),
+                SpeechBackend::MacosNative => (SttBackend::MacosNative, TtsBackend::MacosNative),
+            };
         }
         (self.stt_backend, self.tts_backend)
     }

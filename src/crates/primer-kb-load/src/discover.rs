@@ -97,10 +97,10 @@ fn candidate_seed_dirs() -> Vec<PathBuf> {
 }
 
 fn xdg_data_home() -> Option<PathBuf> {
-    if let Ok(d) = std::env::var("XDG_DATA_HOME") {
-        if !d.is_empty() {
-            return Some(PathBuf::from(d));
-        }
+    if let Ok(d) = std::env::var("XDG_DATA_HOME")
+        && !d.is_empty()
+    {
+        return Some(PathBuf::from(d));
     }
     std::env::var("HOME")
         .ok()

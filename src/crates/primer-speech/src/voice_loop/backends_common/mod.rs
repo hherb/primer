@@ -113,10 +113,10 @@ impl LocalBackends {
     pub fn shutdown(&mut self) {
         self.stop_flag
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        if let Some(handle) = self.audio_thread.take() {
-            if let Err(panic) = handle.join() {
-                tracing::warn!("audio thread panicked: {panic:?}");
-            }
+        if let Some(handle) = self.audio_thread.take()
+            && let Err(panic) = handle.join()
+        {
+            tracing::warn!("audio thread panicked: {panic:?}");
         }
     }
 }

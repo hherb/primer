@@ -208,14 +208,15 @@ impl Stream for TtftTimingStream {
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let polled = self.inner.as_mut().poll_next(cx);
-        if let Poll::Ready(Some(Ok(chunk))) = &polled {
-            if !self.recorded && !chunk.text.is_empty() {
-                let sample_ms = self.start.elapsed().as_secs_f64() * 1000.0;
-                if let Ok(mut guard) = self.ema.lock() {
-                    *guard = Some(update_ema(*guard, sample_ms, TTFT_EMA_ALPHA));
-                }
-                self.recorded = true;
+        if let Poll::Ready(Some(Ok(chunk))) = &polled
+            && !self.recorded
+            && !chunk.text.is_empty()
+        {
+            let sample_ms = self.start.elapsed().as_secs_f64() * 1000.0;
+            if let Ok(mut guard) = self.ema.lock() {
+                *guard = Some(update_ema(*guard, sample_ms, TTFT_EMA_ALPHA));
             }
+            self.recorded = true;
         }
         polled
     }

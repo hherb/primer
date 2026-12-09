@@ -61,10 +61,10 @@ impl EngagementClassifier for StubEngagementClassifier {
 
     async fn classify(&self, _ctx: EngagementContext<'_>) -> Result<EngagementAssessment> {
         let mut script = self.script.lock().await;
-        if let Some(q) = script.as_mut() {
-            if let Some(next) = q.pop_front() {
-                return Ok(next);
-            }
+        if let Some(q) = script.as_mut()
+            && let Some(next) = q.pop_front()
+        {
+            return Ok(next);
         }
         Ok(self.fallback.clone())
     }

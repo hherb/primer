@@ -1,6 +1,6 @@
 //! Silero VAD implementation of [`VoiceActivityDetector`].
 //!
-//! Wraps the bundled ONNX model from [`silero-vad-rust`]. Audio is fed in
+//! Wraps the bundled ONNX model from `silero-vad-rust`. Audio is fed in
 //! 512-sample chunks at 16 kHz; the detector returns each chunk's speech
 //! probability and emits `SpeechStart` / `SpeechEnd` events using a
 //! threshold + min-silence debounce (see [`VadDebouncer`]).

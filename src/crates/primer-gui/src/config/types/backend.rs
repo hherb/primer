@@ -135,17 +135,14 @@ impl Default for BackendConfig {
 /// uses [`ApiKeySourceView`] (read) or [`ApiKeyUpdate`] (write).
 /// Re-exposing the inline key over IPC would let any compromised
 /// frontend JS exfiltrate the secret.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ApiKeySource {
+    #[default]
     Env,
-    Inline { key: String },
-}
-
-impl Default for ApiKeySource {
-    fn default() -> Self {
-        Self::Env
-    }
+    Inline {
+        key: String,
+    },
 }
 
 /// Frontend-safe projection of [`ApiKeySource`].

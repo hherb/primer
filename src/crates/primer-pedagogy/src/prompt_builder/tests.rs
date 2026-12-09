@@ -1089,10 +1089,9 @@ fn snapshot_canonical_prompt_locks_full_text() {
             "canonical snapshot diverged at byte {idx}; got len={}, want len={}\n--- want[..idx+40] ---\n{:?}\n--- got[..idx+40]  ---\n{:?}",
             got.len(),
             want.len(),
-            &want
-                .get(..idx.min(want.len()).saturating_add(40).min(want.len()))
+            want.get(..idx.min(want.len()).saturating_add(40).min(want.len()))
                 .unwrap_or(""),
-            &got.get(..idx.min(got.len()).saturating_add(40).min(got.len()))
+            got.get(..idx.min(got.len()).saturating_add(40).min(got.len()))
                 .unwrap_or(""),
         );
     }

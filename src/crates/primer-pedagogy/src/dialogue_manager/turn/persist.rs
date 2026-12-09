@@ -42,13 +42,13 @@ impl DialogueManager {
                 ),
             }
         }
-        if self.learner_dirty {
-            if let Some(ref ls) = self.learner_store {
-                if let Err(e) = ls.save_learner(&self.learner).await {
-                    tracing::warn!("learner save failed (per-turn): {e}");
-                } else {
-                    self.learner_dirty = false;
-                }
+        if self.learner_dirty
+            && let Some(ref ls) = self.learner_store
+        {
+            if let Err(e) = ls.save_learner(&self.learner).await {
+                tracing::warn!("learner save failed (per-turn): {e}");
+            } else {
+                self.learner_dirty = false;
             }
         }
         self.spawn_embedding_task();
@@ -85,7 +85,7 @@ impl DialogueManager {
                     return;
                 }
             };
-            for ((idx, _), v) in texts_with_idx.iter().zip(vecs.into_iter()) {
+            for ((idx, _), v) in texts_with_idx.iter().zip(vecs) {
                 if let Err(e) = store
                     .save_turn_embedding(session_id, *idx, embedder.model_id(), embedder.dim(), &v)
                     .await

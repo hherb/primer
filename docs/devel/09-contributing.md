@@ -52,7 +52,7 @@ cargo test --workspace
 
 The CI workflow at [.github/workflows/ci.yml](../../.github/workflows/ci.yml) runs `cargo fmt --check`, `cargo clippy --workspace --all-targets` with `RUSTFLAGS=-D warnings`, and `cargo test --workspace --no-fail-fast`, plus drift guards for the non-default features and an `aarch64-linux-android` cross-compile. A PR that fails any of these will not merge until it does. Run them locally before pushing — turnaround is faster on your machine than in GitHub Actions.
 
-The toolchain is pinned to **1.88** in [rust-toolchain.toml](../../src/rust-toolchain.toml), honoured only by the rustup proxy binaries — invoke cargo as `~/.cargo/bin/cargo` so a Homebrew `cargo` on `$PATH` doesn't silently shadow it (see [chapter 8](08-testing-and-debugging.md)).
+The toolchain is pinned to **1.100** in [rust-toolchain.toml](../../src/rust-toolchain.toml), honoured only by the rustup proxy binaries — invoke cargo as `~/.cargo/bin/cargo` so a Homebrew `cargo` on `$PATH` doesn't silently shadow it (see [chapter 8](08-testing-and-debugging.md)).
 
 ### The pre-commit hook
 

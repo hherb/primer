@@ -391,7 +391,7 @@ jobs:
 
       - name: Install Rust toolchain
         # rust-toolchain.toml at src/rust-toolchain.toml pins the
-        # workspace version (currently 1.88) + rustfmt + clippy. The
+        # workspace version (currently 1.100) + rustfmt + clippy. The
         # action picks it up when invoked from src/. Leave channel on
         # `stable` so rustup honors the toolchain file; the toolchain
         # file is the single source of truth for components, matching
@@ -465,7 +465,7 @@ jobs:
       - name: Install Rust toolchain
         # NB: `dtolnay/rust-toolchain`'s `targets:` installs the cross
         # target for the action's `toolchain:` (here, `stable`). But the
-        # workspace pins Rust 1.88 via `src/rust-toolchain.toml`, and
+        # workspace pins Rust 1.100 via `src/rust-toolchain.toml`, and
         # cargo invocations from `src/` use that pin — so the cross
         # target on `stable` is never reached and the build fails with
         # `can't find crate for std/core`. The next step installs the
@@ -474,7 +474,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install Android target for workspace-pinned toolchain
-        # rustup from inside `src/` resolves to the pinned 1.88
+        # rustup from inside `src/` resolves to the pinned 1.100
         # toolchain and adds the target to it. Don't hard-code the
         # version here — `rust-toolchain.toml` is the single source
         # of truth for the workspace's Rust version.

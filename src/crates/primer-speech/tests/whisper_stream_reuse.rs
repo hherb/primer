@@ -128,7 +128,9 @@ fn load_wav_mono_16k(path: &Path) -> Result<Vec<f32>, String> {
     let mono = match spec.channels {
         1 => interleaved,
         2 => interleaved
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|frame| (frame[0] + frame[1]) / 2.0)
             .collect(),
         n => return Err(format!("{}: unsupported channel count {n}", path.display())),

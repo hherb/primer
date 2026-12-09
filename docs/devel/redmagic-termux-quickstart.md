@@ -25,16 +25,16 @@ the implementation plan at [docs/superpowers/plans/2026-05-26-redmagic-termux-po
 ```bash
 pkg update -y && pkg upgrade -y
 pkg install -y rust clang make pkg-config openssl-tool git
-rustc --version    # expect ≥ 1.88 (the workspace pin in src/rust-toolchain.toml)
+rustc --version    # expect ≥ 1.100 (the workspace pin in src/rust-toolchain.toml)
 ```
 
-If pkg's `rustc` is older than 1.88, install rustup so the workspace's
+If pkg's `rustc` is older than 1.100, install rustup so the workspace's
 pinned-toolchain file is honored:
 
 ```bash
 pkg install -y rustup
 rustup default stable
-rustc --version    # should now be ≥ 1.88
+rustc --version    # should now be ≥ 1.100
 ```
 
 Grant Termux storage access if you haven't already:
@@ -227,12 +227,12 @@ cargo build 2>&1 | tee $TMPDIR/cargo-build.log
 ### `error[E0463]: can't find crate for core` during cargo build
 
 The Android target needs to be installed for the workspace's pinned
-toolchain (1.88), not just the default toolchain. After
+toolchain (1.100), not just the default toolchain. After
 `rustup default stable`, the target install applies automatically; if
 you used `pkg install rust` and then added the target manually, run:
 
 ```bash
-rustup target add aarch64-linux-android --toolchain 1.88
+rustup target add aarch64-linux-android --toolchain 1.100
 ```
 
 (For on-device builds you don't need the Android target at all — that
