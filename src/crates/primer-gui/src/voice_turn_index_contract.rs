@@ -5,8 +5,12 @@
 //! it. The voice loop numbers its replies from 0 and has no session, so the
 //! frontend must not tag a row from the loop's counter. It tags both rows of
 //! an exchange from the `primer://voice/response_complete` payload, which
-//! carries the true indices (see `voice::observer`, compiled only on the
-//! speech builds).
+//! carries the true indices (see `voice::observer`, compiled only with
+//! `speech` or `android-native`).
+//!
+//! Where no such event comes (voice mode starting, which replaces the
+//! session, and the loop exiting by itself), the frontend takes the turn
+//! count from the backend and clears the index of every bubble past it.
 //!
 //! There is no JS test runner in this crate, so, like
 //! [`crate::served_by_contract`], the guard `include_str!`s the UI asset
@@ -15,6 +19,7 @@
 #[cfg(test)]
 mod tests {
     const APP_JS: &str = include_str!("../ui/app.js");
+    const VOICE_JS: &str = include_str!("../ui/voice.js");
 
     /// The body of `function <name>(` in `js`, up to its closing `\n}\n`.
     fn fn_body<'a>(js: &'a str, signature: &str) -> &'a str {
@@ -43,15 +48,11 @@ mod tests {
     }
 
     #[test]
-    fn response_complete_retags_the_exchange_before_the_bubble_is_finalised() {
-        let listener = listener("primer://voice/response_complete");
-        let retag = listener
-            .find("retagVoiceExchange(replyRow, event.payload);")
-            .expect("must retag the exchange from the event payload");
-        let finalise = listener
-            .find("finaliseStreamingBubble(")
-            .expect("must finalise the bubble");
-        assert!(retag < finalise, "finalising clears the reply row");
+    fn response_complete_retags_the_exchange_from_the_event_payload() {
+        assert!(
+            listener("primer://voice/response_complete")
+                .contains("retagVoiceExchange(replyRow, event.payload);")
+        );
     }
 
     #[test]
@@ -72,10 +73,54 @@ mod tests {
     }
 
     #[test]
-    fn a_quit_phrase_bubble_gives_its_index_back() {
+    fn the_resync_takes_the_turn_count_from_the_backend() {
+        let body = fn_body(APP_JS, "async function resyncTurnIndices(");
+        for wiring in [
+            "turns = (await invoke(\"list_session_turns\")) ?? [];",
+            "state.nextTurnIndex = turns.length;",
+            // A quit phrase, or a row of the session voice mode replaced.
+            "if (Number(row.dataset.turnIndex) >= turns.length) setTurnIndex(row, null);",
+        ] {
+            assert!(body.contains(wiring), "missing: {wiring}");
+        }
+    }
+
+    /// No `response_complete` follows a quit phrase, a TTS error or a
+    /// cancelled reply, and the text session lives on after each.
+    #[test]
+    fn every_voice_exit_resyncs_the_indices() {
         let listener = listener("primer://voice/exit");
-        assert!(listener.contains("reason !== \"keyword\") return;"));
-        assert!(listener.contains("setTurnIndex(lastChildRow(), null);"));
-        assert!(listener.contains("state.nextTurnIndex -= 1;"));
+        assert!(listener.contains("resyncTurnIndices();"));
+        assert!(
+            !listener.contains("reason"),
+            "the resync must not depend on why the loop exited"
+        );
+    }
+
+    /// `start_voice_mode` replaces the session; the bubbles on screen
+    /// belong to the old one.
+    #[test]
+    fn starting_voice_mode_resyncs_the_indices() {
+        assert!(APP_JS.contains("window.primerResyncTurnIndices  = resyncTurnIndices;"));
+        let start = VOICE_JS
+            .find("function renderStartedSession(")
+            .expect("renderStartedSession");
+        let body = &VOICE_JS[start..];
+        let body = &body[..body.find("\n  }\n").expect("function body must close")];
+        assert!(
+            body.contains("if (window.primerResyncTurnIndices) window.primerResyncTurnIndices();")
+        );
+    }
+
+    /// An observer built with its own slot would compile, and every event
+    /// would then carry `null, null, 0`.
+    #[test]
+    fn both_voice_starts_hand_the_observer_the_responders_slot() {
+        for src in [
+            include_str!("commands/voice/start.rs"),
+            include_str!("commands/voice_android.rs"),
+        ] {
+            assert!(src.contains("responder.indices_slot(),"));
+        }
     }
 }

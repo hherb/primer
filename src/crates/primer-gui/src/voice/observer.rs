@@ -22,13 +22,15 @@ pub struct TranscriptEvent {
 
 #[derive(Serialize, Clone)]
 pub struct ResponseChunkEvent {
+    /// The voice loop's 0-based reply counter, not a session turn index.
     pub primer_turn_index: usize,
     pub text: String,
 }
 
-/// The exchange's true indices in `session.turns` (issue #441), from the
-/// responder's [`ExchangeIndicesSlot`], not the loop's own counters. A
-/// `null` index means that turn is not in the session.
+/// The three indices are the exchange's true ones in `session.turns`
+/// (issue #441), from the responder's [`ExchangeIndicesSlot`], not the
+/// loop's own counters. A `null` index means that turn is not in the
+/// session. `session_id` is still the loop's nil placeholder.
 #[derive(Serialize, Clone)]
 pub struct ResponseCompleteEvent {
     pub session_id: uuid::Uuid,
