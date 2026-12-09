@@ -163,6 +163,11 @@ pub struct DialogueManager {
     /// `new` and `resume_session`. Not persisted across `--resume`
     /// — see the design spec's non-goals for the rationale.
     pub(super) last_break_suggested_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Out-slot handed to the backend with every main-reply call: a
+    /// `FallbackBackend` / `RouterBackend` records its secondary leg's name
+    /// here when that leg serves. Cleared before each call and after a
+    /// failed turn; read through `last_secondary_served` (issue #352).
+    pub(super) secondary_served: primer_core::inference::ServedBySlot,
     /// Test-only clock override. When `Some`, `now()` returns this value
     /// instead of `chrono::Utc::now()`. Production paths never set this.
     #[cfg(test)]

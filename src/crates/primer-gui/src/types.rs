@@ -140,7 +140,7 @@ pub struct TurnSignals {
     pub comprehension: Vec<ComprehensionSummary>,
 
     /// Stable identifier of the active classifier (e.g. `"stub"`,
-    /// `"llm:claude-sonnet-4-6"`). Renders as a small subtitle under
+    /// `"llm:cloud-anthropic:claude-sonnet-4-6"`). Renders as a small subtitle under
     /// the engagement section so a parent can see which model produced
     /// the rating.
     pub classifier_identifier: String,
@@ -148,6 +148,12 @@ pub struct TurnSignals {
     pub extractor_identifier: String,
     /// Stable identifier of the active comprehension classifier.
     pub comprehension_identifier: String,
+
+    /// Name of the secondary (fallback / routed) backend that served the
+    /// most recent reply; `None` when the main backend served it (issue
+    /// #352). Current, not lagged. The frontend marks that reply with a
+    /// `via <backend>` pill.
+    pub served_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -274,5 +274,19 @@ pub(crate) fn pair_reasoning_markers(flat: Vec<String>) -> Vec<(String, String)>
     out
 }
 
+/// The stderr note for a change of the backend serving replies (issue #352).
+/// `before` and `now` are `DialogueManager::last_secondary_served` after the
+/// previous and the latest successful reply. `None` when nothing changed.
+/// English-only and operator-facing, like the startup `Warning:` lines.
+pub(crate) fn served_by_note(before: Option<&str>, now: Option<&str>) -> Option<String> {
+    if before == now {
+        return None;
+    }
+    Some(match now {
+        Some(name) => format!("Note: this reply came from the secondary backend ({name})."),
+        None => "Note: the main backend is serving replies again.".to_string(),
+    })
+}
+
 #[cfg(test)]
 mod tests;

@@ -135,3 +135,19 @@ pub(crate) fn render_template(template: &str, vars: &[(&str, &str)]) -> String {
 pub(crate) fn unescape_braces(s: &str) -> String {
     render_template(s, &[])
 }
+
+/// [`unescape_braces`] over every entry of a string list.
+pub(crate) fn unescape_all(items: &[String]) -> Vec<String> {
+    items.iter().map(|s| unescape_braces(s)).collect()
+}
+
+/// Reject a sentence-final phrase that does not start with a space: the space
+/// is the word-boundary anchor, so without it the phrase matches inside a word.
+pub(crate) fn validate_leading_space(field: &str, items: &[String]) -> Result<()> {
+    match items.iter().find(|s| !s.starts_with(' ')) {
+        Some(bad) => Err(PrimerError::Config(format!(
+            "prompt pack: every {field} entry must start with a space; got {bad:?}"
+        ))),
+        None => Ok(()),
+    }
+}

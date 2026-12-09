@@ -14,9 +14,44 @@ use async_trait::async_trait;
 use futures::Stream;
 use serde::{Deserialize, Serialize};
 use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::conversation::{Speaker, Turn};
 use crate::error::Result;
+
+/// A per-call out-slot for "which backend served this call".
+///
+/// A decorator backend (`FallbackBackend`, `RouterBackend`) reports as one
+/// backend, its primary, but may serve a call from its secondary leg. The
+/// caller that wants to know hands a slot in through
+/// [`GenerationParams::secondary_served`]; the decorator records the
+/// secondary's name in it when that leg serves the call (issue #352). The
+/// slot is per call, so the subsystems' calls through the same shared
+/// backend never touch it. Clones share one slot.
+#[derive(Debug, Clone, Default)]
+pub struct ServedBySlot(Arc<Mutex<Option<String>>>);
+
+impl ServedBySlot {
+    /// Record `backend_name` as the secondary leg that served the call.
+    pub fn record(&self, backend_name: &str) {
+        *self.lock() = Some(backend_name.to_string());
+    }
+
+    /// Forget the recorded name (before a new call).
+    pub fn clear(&self) {
+        *self.lock() = None;
+    }
+
+    /// The secondary leg recorded since the last [`Self::clear`], if any.
+    pub fn get(&self) -> Option<String> {
+        self.lock().clone()
+    }
+
+    // A poisoned lock still holds a valid `Option<String>`.
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 /// Parameters controlling text generation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,9 +75,23 @@ pub struct GenerationParams {
     /// `None` ⇒ the backend's own retry settings.
     #[serde(default)]
     pub max_retry_attempts: Option<u32>,
+    /// Optional out-slot: a decorator backend records its secondary leg's
+    /// name here when that leg serves this call (see [`ServedBySlot`]).
+    /// Set by the dialogue manager for the main reply only; `None` ⇒ the
+    /// caller doesn't ask. Not serialised: it is a live handle, not data.
+    #[serde(skip)]
+    pub secondary_served: Option<ServedBySlot>,
 }
 
 impl GenerationParams {
+    /// Called by a decorator backend once its secondary leg has started
+    /// serving this call. A no-op when the caller passed no slot.
+    pub fn report_secondary_served(&self, backend_name: &str) {
+        if let Some(slot) = &self.secondary_served {
+            slot.record(backend_name);
+        }
+    }
+
     /// A copy for a decorated leg with another leg behind it: retries are
     /// capped at [`crate::consts::retry::FAILOVER_LEG_MAX_ATTEMPTS`] (or a
     /// tighter cap already set): one retry, then failover (issue #312).
@@ -64,6 +113,7 @@ impl Default for GenerationParams {
             stop_sequences: vec![],
             routing: None,
             max_retry_attempts: None,
+            secondary_served: None,
         }
     }
 }
@@ -179,6 +229,7 @@ pub trait InferenceBackend: Send + Sync {
             stop_sequences: vec![],
             routing: None,
             max_retry_attempts: None,
+            secondary_served: None,
         };
         self.generate(&prompt, &params).await
     }
@@ -246,6 +297,43 @@ mod gen_params_tests {
         );
         assert_eq!(leg.max_tokens, 7);
         assert_eq!(leg.stop_sequences, vec!["x".to_string()]);
+    }
+
+    #[test]
+    fn served_by_slot_records_clears_and_is_shared_by_clones() {
+        let slot = ServedBySlot::default();
+        assert_eq!(slot.get(), None);
+        let clone = slot.clone();
+        clone.record("cloud-x");
+        assert_eq!(slot.get().as_deref(), Some("cloud-x"));
+        slot.clear();
+        assert_eq!(clone.get(), None);
+    }
+
+    #[test]
+    fn report_secondary_served_fills_the_callers_slot_through_a_leg_copy() {
+        let slot = ServedBySlot::default();
+        let p = GenerationParams {
+            secondary_served: Some(slot.clone()),
+            ..Default::default()
+        };
+        // The decorators report through the copy they hand a leg.
+        p.for_failover_leg().report_secondary_served("cloud-x");
+        assert_eq!(slot.get().as_deref(), Some("cloud-x"));
+        // No slot: nothing to fill, nothing to panic about.
+        GenerationParams::default().report_secondary_served("cloud-x");
+    }
+
+    #[test]
+    fn the_slot_is_not_serialised() {
+        let p = GenerationParams {
+            secondary_served: Some(ServedBySlot::default()),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(!json.contains("secondary_served"), "{json}");
+        let back: GenerationParams = serde_json::from_str(&json).unwrap();
+        assert!(back.secondary_served.is_none());
     }
 
     #[test]
