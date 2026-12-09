@@ -140,7 +140,7 @@ pub struct TurnSignals {
     pub comprehension: Vec<ComprehensionSummary>,
 
     /// Stable identifier of the active classifier (e.g. `"stub"`,
-    /// `"llm:claude-sonnet-4-6"`). Renders as a small subtitle under
+    /// `"llm:cloud-anthropic:claude-sonnet-4-6"`). Renders as a small subtitle under
     /// the engagement section so a parent can see which model produced
     /// the rating.
     pub classifier_identifier: String,

@@ -104,7 +104,7 @@ Engagement, concept-extraction, and comprehension classifiers all wire
 through to the same cloud backend by default:
 
 ```
-Engagement classifier: llm:claude-sonnet-4-6
+Engagement classifier: llm:cloud-anthropic:claude-sonnet-4-6
 Concept extractor: llm:cloud-anthropic:claude-sonnet-4-6
 Comprehension classifier: llm:cloud-anthropic:claude-sonnet-4-6
 ```
