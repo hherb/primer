@@ -295,7 +295,6 @@ mod real {
 
             // After chunked prefill, `pos` is the next absolute position and
             // `batch` holds the final chunk whose last token carries logits.
-            let mut n_cur = pos;
             let mut accumulated = String::new();
             let mut decoder = encoding_rs::UTF_8.new_decoder();
 
@@ -306,7 +305,7 @@ mod real {
             // the reply was cut off by the token budget — exactly the signal
             // the dialogue manager's context-limit recovery keys off.
             let mut finish = FinishReason::Length;
-            for _ in 0..params.max_tokens {
+            for n_cur in (pos..).take(params.max_tokens as usize) {
                 let token = sampler.sample(&ctx, batch.n_tokens() - 1);
                 sampler.accept(token);
                 if token == self.model.token_eos() {
@@ -339,7 +338,6 @@ mod real {
                 batch
                     .add(token, n_cur, &[0], true)
                     .map_err(|e| PrimerError::Inference(format!("batch: {e}").into()))?;
-                n_cur += 1;
                 ctx.decode(&mut batch)
                     .map_err(|e| PrimerError::Inference(format!("decode: {e}").into()))?;
             }
