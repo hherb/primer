@@ -72,13 +72,12 @@ impl DialogueManager {
             };
             let outcome = match classifier.classify(ctx).await {
                 Ok(a) => {
-                    if let Some(store) = store {
-                        if let Err(e) = store
+                    if let Some(store) = store
+                        && let Err(e) = store
                             .save_classification(session_id, child_idx, &a, classifier.identifier())
                             .await
-                        {
-                            tracing::warn!(error = ?e, "save_classification failed");
-                        }
+                    {
+                        tracing::warn!(error = ?e, "save_classification failed");
                     }
                     Some(a)
                 }
@@ -181,8 +180,8 @@ impl DialogueManager {
             let extract_ms = extract_start.elapsed().as_millis() as u64;
 
             // ── Step 2: Persist concepts ──
-            if let Some(ref store) = store {
-                if let Err(e) = store
+            if let Some(ref store) = store
+                && let Err(e) = store
                     .update_exchange_concepts(
                         session_id,
                         child_idx,
@@ -191,9 +190,8 @@ impl DialogueManager {
                         &extraction.primer_concepts,
                     )
                     .await
-                {
-                    tracing::warn!(error = ?e, "update_exchange_concepts failed");
-                }
+            {
+                tracing::warn!(error = ?e, "update_exchange_concepts failed");
             }
 
             // ── Step 3: Build candidate concepts (child ∪ primer, dedup, capped) ──
@@ -241,20 +239,18 @@ impl DialogueManager {
             };
 
             // ── Step 5: Persist comprehensions ──
-            if !comp_result.assessments.is_empty() {
-                if let Some(ref store) = store {
-                    if let Err(e) = store
-                        .save_comprehensions(
-                            session_id,
-                            primer_idx,
-                            &comp_result.assessments,
-                            &comp_classifier_id,
-                        )
-                        .await
-                    {
-                        tracing::warn!(error = ?e, "save_comprehensions failed");
-                    }
-                }
+            if !comp_result.assessments.is_empty()
+                && let Some(ref store) = store
+                && let Err(e) = store
+                    .save_comprehensions(
+                        session_id,
+                        primer_idx,
+                        &comp_result.assessments,
+                        &comp_classifier_id,
+                    )
+                    .await
+            {
+                tracing::warn!(error = ?e, "save_comprehensions failed");
             }
 
             let work_ms = task_start.elapsed().as_millis() as u64;

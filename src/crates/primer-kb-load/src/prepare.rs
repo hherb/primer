@@ -84,7 +84,7 @@ pub async fn reembed_kb_with_progress(
                 chunk.len()
             )));
         }
-        for ((id, _), v) in chunk.iter().zip(vecs.into_iter()) {
+        for ((id, _), v) in chunk.iter().zip(vecs) {
             kb.upsert_embedding(id, embedder.model_id(), embedder.dim(), &v)?;
             done += 1;
         }

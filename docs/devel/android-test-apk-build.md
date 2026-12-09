@@ -13,7 +13,7 @@ slower Tauri-Android build is attempted.
 - Android NDK **r29** at `/opt/homebrew/share/android-ndk`
 - Android SDK at `~/Library/Android/sdk` (`ANDROID_HOME`)
 - **JDK 21**
-- `rustup target add aarch64-linux-android --toolchain 1.88`
+- `rustup target add aarch64-linux-android --toolchain 1.100`
 
 See [docs/devel/android-build-quickstart.md](android-build-quickstart.md) for
 the fuller environment setup (NDK discovery symlink, `JAVA_HOME` pinning,

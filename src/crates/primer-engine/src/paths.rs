@@ -219,10 +219,10 @@ pub fn create_private_dir_all(dir: &Path) -> io::Result<()> {
 /// not fatal, because it must not stop a child's session. Callers skip this
 /// under `no_persist`.
 pub fn ensure_session_db_dir(session_path: &Path, home: &Path) -> io::Result<()> {
-    if let Some(parent) = session_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            create_private_dir_all(parent)?;
-        }
+    if let Some(parent) = session_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        create_private_dir_all(parent)?;
     }
     #[cfg(unix)]
     {

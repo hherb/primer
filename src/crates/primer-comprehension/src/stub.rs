@@ -55,10 +55,10 @@ impl ComprehensionClassifier for StubComprehensionClassifier {
 
     async fn classify(&self, _ctx: ComprehensionContext<'_>) -> Result<ComprehensionResult> {
         let mut script = self.script.lock().await;
-        if let Some(q) = script.as_mut() {
-            if let Some(next) = q.pop_front() {
-                return Ok(next);
-            }
+        if let Some(q) = script.as_mut()
+            && let Some(next) = q.pop_front()
+        {
+            return Ok(next);
         }
         Ok(self.fallback.clone())
     }

@@ -114,10 +114,10 @@ fn run_audio_thread_stt(
         while vad_in_buf.len() >= vad_chunk_samples {
             vad_chunk.clear();
             vad_chunk.extend(vad_in_buf.drain(..vad_chunk_samples));
-            if let Some(session) = active_session.as_mut() {
-                if let Err(e) = session.push_audio(&vad_chunk) {
-                    tracing::warn!("stt push_audio: {e}");
-                }
+            if let Some(session) = active_session.as_mut()
+                && let Err(e) = session.push_audio(&vad_chunk)
+            {
+                tracing::warn!("stt push_audio: {e}");
             }
             let frame = match vad.process_chunk(&vad_chunk) {
                 Ok(f) => f,

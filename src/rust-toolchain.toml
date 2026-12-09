@@ -1,7 +1,8 @@
 [toolchain]
-# Tauri 2.11's transitive deps (darling 0.23, plist 1.9, serde_with 3.20,
-# time 0.3.47) require 1.88+. The previous 1.87 floor was set by the
-# vendored silero-vad-rust, which is satisfied by any version ≥ 1.87.
-channel = "1.88"
-components = ["rustfmt", "clippy"]
+# Pinned to a recent stable so the rust-analyzer shipped with editors stays
+# compatible; the component below makes rustup supply a matching one.
+# Floor history: Tauri 2.11's transitive deps (darling 0.23, plist 1.9,
+# serde_with 3.20, time 0.3.47) need 1.88+.
+channel = "1.100"
+components = ["rustfmt", "clippy", "rust-analyzer"]
 profile = "minimal"

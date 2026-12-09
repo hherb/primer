@@ -2,7 +2,7 @@
 //!
 //! Run on a Metal-capable machine with a small GGUF on disk:
 //!   PRIMER_LLAMACPP_TEST_GGUF=/path/to/model.gguf \
-//!     ~/.cargo/bin/cargo +1.88 test -p primer-inference \
+//!     ~/.cargo/bin/cargo test -p primer-inference \
 //!       --features llamacpp-metal --test llamacpp_smoke -- --ignored --nocapture
 
 #![cfg(feature = "llamacpp")]

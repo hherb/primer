@@ -11,7 +11,7 @@
 //!   Studio, vLLM, Together, Groq, OpenRouter, llama.cpp `--server`).
 //! - `QnnBackend`: Qualcomm QNN SDK for Snapdragon NPU (behind the
 //!   `qnn` cargo feature; Phase 1.2 step 1.2.2 lands the safe wrapper
-//!   on top of [`primer-qnn-sys`]).
+//!   on top of `primer-qnn-sys`).
 //! - `LlamaCppBackend`: Embedded llama.cpp inference from a local GGUF
 //!   (behind the `llamacpp` cargo feature; CPU + Metal/CUDA/Vulkan
 //!   passthrough features). Phase 1.1.

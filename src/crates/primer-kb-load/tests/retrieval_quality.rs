@@ -70,16 +70,16 @@ async fn seed_corpus_satisfies_canonical_queries() {
         }
 
         // Strict: canonical_id must be in top-k for entries that have one.
-        if let Some(canonical) = q.canonical_id {
-            if !hits.iter().any(|p| p.id == canonical) {
-                failures.push(format!(
-                    "[strict] query {:?}: canonical_id {:?} not in top {}; got ids {:?}",
-                    q.query,
-                    canonical,
-                    r::KB_FINAL_TOP_K,
-                    hits.iter().map(|p| &p.id).collect::<Vec<_>>(),
-                ));
-            }
+        if let Some(canonical) = q.canonical_id
+            && !hits.iter().any(|p| p.id == canonical)
+        {
+            failures.push(format!(
+                "[strict] query {:?}: canonical_id {:?} not in top {}; got ids {:?}",
+                q.query,
+                canonical,
+                r::KB_FINAL_TOP_K,
+                hits.iter().map(|p| &p.id).collect::<Vec<_>>(),
+            ));
         }
     }
     assert!(

@@ -21,8 +21,8 @@ You do **not** need to be a Rust developer beyond that. You do **not** need ML/i
 ## Prerequisites
 
 ```bash
-# Toolchain (the workspace pins Rust 1.88; rustup proxies honour this — Homebrew rust does not)
-~/.cargo/bin/cargo --version       # 1.88+
+# Toolchain (the workspace pins Rust 1.100; rustup proxies honour this — Homebrew rust does not)
+~/.cargo/bin/cargo --version       # 1.100+
 
 # Optional: uv for the Python ingestion pipeline (only if you're adding a KB seed)
 uv --version
@@ -437,7 +437,7 @@ Before opening a PR:
 - **Translating the syllable rule.** Don't. The English syllable rule is specific to English. Rewrite from scratch using your language's complexity metric.
 - **Translating the factual-prefix list.** Make sure the prefixes that fire `DirectAnswer` routing in your language are pedagogically appropriate — they should still leave `"why"`, `"what if"`, and `"what does X mean"` as Socratic-richer untouched. If your language is verb-final and the question phrase closes the sentence (Hindi `X क्या है?`), list those phrases in the optional `factual_suffixes` key beside it, each starting with a space (see `hi.toml`). If neither fits your language, ship `factual_prefixes = []` and let the LLM classifier handle it.
 - **Picking a region-mismatched Piper voice.** A `de_DE-thorsten-medium` voice with `bcp47 = "de-AT"` will work but sound off. Pick the voice's region tag and align everything else to it.
-- **Building with Homebrew rust instead of rustup proxies.** The workspace pins Rust 1.88; Homebrew may shadow with an older toolchain. Always call `~/.cargo/bin/cargo`.
+- **Building with Homebrew rust instead of rustup proxies.** The workspace pins Rust 1.100; Homebrew may shadow with an older toolchain. Always call `~/.cargo/bin/cargo`.
 
 ---
 

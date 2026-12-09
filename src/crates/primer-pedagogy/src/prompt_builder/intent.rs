@@ -209,63 +209,63 @@ pub fn decide_intent_at_with_pack(
 
     // Look at the last turn — if it was a child's response, decide
     // whether to probe comprehension or extend.
-    if let Some(last) = session.turns.last() {
-        if last.speaker == primer_core::conversation::Speaker::Child {
-            // Gap 2: factual-question pattern routing
-            if is_factual_question_with_pack(pack, &last.text) {
-                let prior_was_direct_answer = session
-                    .turns
-                    .iter()
-                    .rev()
-                    .skip(1)
-                    .find(|t| t.speaker == primer_core::conversation::Speaker::Primer)
-                    .and_then(|t| t.intent)
-                    .map(|i| i == PedagogicalIntent::DirectAnswer)
-                    .unwrap_or(false);
-                return if prior_was_direct_answer {
-                    PedagogicalIntent::AnswerThenPivot
-                } else {
-                    PedagogicalIntent::DirectAnswer
-                };
-            }
+    if let Some(last) = session.turns.last()
+        && last.speaker == primer_core::conversation::Speaker::Child
+    {
+        // Gap 2: factual-question pattern routing
+        if is_factual_question_with_pack(pack, &last.text) {
+            let prior_was_direct_answer = session
+                .turns
+                .iter()
+                .rev()
+                .skip(1)
+                .find(|t| t.speaker == primer_core::conversation::Speaker::Primer)
+                .and_then(|t| t.intent)
+                .map(|i| i == PedagogicalIntent::DirectAnswer)
+                .unwrap_or(false);
+            return if prior_was_direct_answer {
+                PedagogicalIntent::AnswerThenPivot
+            } else {
+                PedagogicalIntent::DirectAnswer
+            };
+        }
 
-            // Simple heuristic: short responses likely need probing,
-            // longer responses might demonstrate understanding.
-            if last.text.split_whitespace().count() < crate::consts::SHORT_TURN_WORD_BOUNDARY {
-                return PedagogicalIntent::ComprehensionCheck;
-            }
+        // Simple heuristic: short responses likely need probing,
+        // longer responses might demonstrate understanding.
+        if last.text.split_whitespace().count() < crate::consts::SHORT_TURN_WORD_BOUNDARY {
+            return PedagogicalIntent::ComprehensionCheck;
+        }
 
-            // A long turn that opens with a confusion/non-answer marker
-            // ("I don't know…") is a signal to scaffold, not to probe
-            // reasoning — route it to ComprehensionCheck like a short
-            // answer rather than asking "how do you know?".
-            if is_confusion_with_pack(pack, &last.text) {
-                return PedagogicalIntent::ComprehensionCheck;
-            }
+        // A long turn that opens with a confusion/non-answer marker
+        // ("I don't know…") is a signal to scaffold, not to probe
+        // reasoning — route it to ComprehensionCheck like a short
+        // answer rather than asking "how do you know?".
+        if is_confusion_with_pack(pack, &last.text) {
+            return PedagogicalIntent::ComprehensionCheck;
+        }
 
-            // Check if any active concepts are at Comprehension level
-            // or above — if so, extend.
-            let active = extract_active_concepts(session, crate::consts::ACTIVE_CONCEPT_LOOKBACK);
-            let has_understood = active.iter().any(|c| {
-                learner
-                    .concepts
-                    .iter()
-                    .any(|cs| &cs.concept_id == c && cs.depth >= UnderstandingDepth::Comprehension)
-            });
+        // Check if any active concepts are at Comprehension level
+        // or above — if so, extend.
+        let active = extract_active_concepts(session, crate::consts::ACTIVE_CONCEPT_LOOKBACK);
+        let has_understood = active.iter().any(|c| {
+            learner
+                .concepts
+                .iter()
+                .any(|cs| &cs.concept_id == c && cs.depth >= UnderstandingDepth::Comprehension)
+        });
 
-            if has_understood {
-                return PedagogicalIntent::Extension;
-            }
+        if has_understood {
+            return PedagogicalIntent::Extension;
+        }
 
-            // The child asserted a substantive claim they have not yet
-            // shown they understand. Ask how they know / how they could
-            // check, rather than defaulting to a fresh Socratic question.
-            // Questions and requests/meta-talk ("tell me…", "I want…")
-            // fail is_probeable_assertion_with_pack and stay on the
-            // default path below.
-            if is_probeable_assertion_with_pack(pack, &last.text) {
-                return PedagogicalIntent::ProbeReasoning;
-            }
+        // The child asserted a substantive claim they have not yet
+        // shown they understand. Ask how they know / how they could
+        // check, rather than defaulting to a fresh Socratic question.
+        // Questions and requests/meta-talk ("tell me…", "I want…")
+        // fail is_probeable_assertion_with_pack and stay on the
+        // default path below.
+        if is_probeable_assertion_with_pack(pack, &last.text) {
+            return PedagogicalIntent::ProbeReasoning;
         }
     }
 

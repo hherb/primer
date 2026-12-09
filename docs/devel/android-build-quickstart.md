@@ -27,7 +27,7 @@ either flavour (the QNN libs just have to be staged into `jniLibs` first).
   bundled JBR at `/Applications/Android Studio.app/Contents/jbr/Contents/Home`
   (Homebrew's `openjdk` is 25 and will not work; `/usr/libexec/java_home -v 21`
   does not find a standalone 21).
-- `rustup target add aarch64-linux-android --toolchain 1.88`
+- `rustup target add aarch64-linux-android --toolchain 1.100`
 
 ### NDK discovery symlink (one-time)
 

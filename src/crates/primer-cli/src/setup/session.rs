@@ -86,14 +86,14 @@ pub(crate) async fn open_session(cli: &Cli) -> anyhow::Result<SessionSetup> {
 
     // Ensure the parent directory exists (owner-only) before opening. Not
     // needed for :memory:.
-    if !cli.no_persist {
-        if let Err(e) = ensure_session_db_dir(&session_path, &home) {
-            eprintln!(
-                "Error: cannot create session-db directory for {}: {e}",
-                session_path.display()
-            );
-            std::process::exit(1);
-        }
+    if !cli.no_persist
+        && let Err(e) = ensure_session_db_dir(&session_path, &home)
+    {
+        eprintln!(
+            "Error: cannot create session-db directory for {}: {e}",
+            session_path.display()
+        );
+        std::process::exit(1);
     }
 
     let session_store: Arc<primer_storage::SqliteSessionStore> = Arc::new(
@@ -156,12 +156,11 @@ pub(crate) async fn open_session(cli: &Cli) -> anyhow::Result<SessionSetup> {
     // Locale guard for --resume: error before any new turn could insert a
     // mistagged concept. Done HERE rather than at session-store open time
     // so the check sees the actual learner row that --resume will hydrate.
-    if let Some(resume_id) = cli.resume {
-        if let Err(msg) = verify_resume_locale_match(cli_locale, learner.profile.locale, resume_id)
-        {
-            eprintln!("Error: {msg}");
-            std::process::exit(1);
-        }
+    if let Some(resume_id) = cli.resume
+        && let Err(msg) = verify_resume_locale_match(cli_locale, learner.profile.locale, resume_id)
+    {
+        eprintln!("Error: {msg}");
+        std::process::exit(1);
     }
 
     Ok(SessionSetup {

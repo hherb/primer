@@ -22,7 +22,7 @@ The [BM25 floor tripwire](../../src/crates/primer-kb-load/tests/bm25_floor_tripw
 
 ## Running tests
 
-All test commands run from `src/`. Invoke cargo as `~/.cargo/bin/cargo` (the rustup proxy) so the pinned 1.88 toolchain in `rust-toolchain.toml` is honoured — a Homebrew `cargo` on `$PATH` silently uses its own (older) toolchain and produces confusing trait-resolution failures, especially on the speech features.
+All test commands run from `src/`. Invoke cargo as `~/.cargo/bin/cargo` (the rustup proxy) so the pinned 1.100 toolchain in `rust-toolchain.toml` is honoured — a Homebrew `cargo` on `$PATH` silently uses its own (older) toolchain and produces confusing trait-resolution failures, especially on the speech features.
 
 ```bash
 cargo test                                 # everything, default features
@@ -53,10 +53,10 @@ Single-test substring filtering works on every test target. `cargo test -p prime
 
 ## Cross-compiling and on-device validation
 
-The whole `primer` binary dep graph cross-compiles cleanly to `aarch64-linux-android` from a stock macOS host (NDK 29 + the pinned 1.88 toolchain), and CI enforces this as a drift guard on every push/PR (`.github/workflows/ci.yml::android-cross-compile`). Reproduce locally:
+The whole `primer` binary dep graph cross-compiles cleanly to `aarch64-linux-android` from a stock macOS host (NDK 29 + the pinned 1.100 toolchain), and CI enforces this as a drift guard on every push/PR (`.github/workflows/ci.yml::android-cross-compile`). Reproduce locally:
 
 ```bash
-rustup target add aarch64-linux-android --toolchain 1.88
+rustup target add aarch64-linux-android --toolchain 1.100
 cargo build --target aarch64-linux-android --bin primer   # NOT --workspace: primer-gui is webkit2gtk, out of Android scope
 ```
 

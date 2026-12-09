@@ -126,7 +126,7 @@ impl SqliteKnowledgeBase {
         //    text for a given id).
         let mut by_id: std::collections::HashMap<String, Passage> =
             std::collections::HashMap::new();
-        for p in bm25.into_iter().chain(vec_hits.into_iter()) {
+        for p in bm25.into_iter().chain(vec_hits) {
             by_id.entry(p.id.clone()).or_insert(p);
         }
         let mut out = Vec::with_capacity(fused.len());

@@ -94,18 +94,14 @@ pub(super) fn vec_to_blob(v: &[f32]) -> Vec<u8> {
 }
 
 pub(super) fn blob_to_vec(blob: &[u8]) -> Result<Vec<f32>> {
-    if blob.len() % 4 != 0 {
+    if !blob.len().is_multiple_of(4) {
         return Err(PrimerError::Storage(format!(
             "embedding blob length {} not a multiple of 4",
             blob.len()
         )));
     }
-    let mut out = Vec::with_capacity(blob.len() / 4);
-    for chunk in blob.chunks_exact(4) {
-        let arr: [u8; 4] = chunk.try_into().unwrap();
-        out.push(f32::from_le_bytes(arr));
-    }
-    Ok(out)
+    let (chunks, _) = blob.as_chunks::<4>();
+    Ok(chunks.iter().map(|c| f32::from_le_bytes(*c)).collect())
 }
 
 /// Inner product of two equal-length f32 slices. Equivalent to cosine
