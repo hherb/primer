@@ -244,7 +244,7 @@ pub(crate) async fn run_consumer_loop_with_config<P: PipelineSource>(
                 // Swift side overwrites lastText on each iteration.
                 let text = pipeline.last_result_text();
                 results_received += 1;
-                if results_received <= 3 || results_received % 50 == 0 {
+                if results_received <= 3 || results_received.is_multiple_of(50) {
                     tracing::info!(
                         target: "primer::speech::macos26",
                         "result #{} is_final={} text={:?}",
@@ -252,13 +252,13 @@ pub(crate) async fn run_consumer_loop_with_config<P: PipelineSource>(
                     );
                 }
                 let now = Instant::now();
-                if let Some(ev) = sm.on_result(&text, event.is_final, now) {
-                    if event_tx.try_send(ev).is_err() {
-                        tracing::warn!(
-                            target: "primer::speech::macos26",
-                            "vad event channel full; dropped {:?}", ev
-                        );
-                    }
+                if let Some(ev) = sm.on_result(&text, event.is_final, now)
+                    && event_tx.try_send(ev).is_err()
+                {
+                    tracing::warn!(
+                        target: "primer::speech::macos26",
+                        "vad event channel full; dropped {:?}", ev
+                    );
                 }
                 let msg = TextMessage {
                     segment: TranscriptSegment {
@@ -285,12 +285,11 @@ pub(crate) async fn run_consumer_loop_with_config<P: PipelineSource>(
                     // ChannelStt must see the transcript first so the
                     // voice loop can pair it with the SpeechEnd that
                     // arrives moments later.
-                    if matches!(ev, VadEvent::SpeechEnd) {
-                        if let Some(final_msg) = buf.take_synthetic_final() {
-                            if text_tx.send(final_msg).await.is_err() {
-                                return Ok(());
-                            }
-                        }
+                    if matches!(ev, VadEvent::SpeechEnd)
+                        && let Some(final_msg) = buf.take_synthetic_final()
+                        && text_tx.send(final_msg).await.is_err()
+                    {
+                        return Ok(());
                     }
                     if event_tx.try_send(ev).is_err() {
                         tracing::warn!(

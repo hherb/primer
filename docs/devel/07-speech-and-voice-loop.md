@@ -145,11 +145,11 @@ The intersection of `ort` versions between `piper-rs` 0.1.x and `silero-vad-rust
 
 Three patches, all small:
 
-1. **`is_multiple_of(N)` → `% N == 0`.** Upstream uses the unstable `unsigned_is_multiple_of` API. The toolchain pin in [rust-toolchain.toml](../../src/rust-toolchain.toml) is not enough on its own — `is_multiple_of` is still unstable on rustc 1.97-nightly, so the call sites had to be rewritten. Stable rustc cannot compile upstream as-is.
+1. **`is_multiple_of(N)` → `% N == 0`.** Upstream uses `is_multiple_of`, which was unstable when the patch was written. It has been stable since Rust 1.87, so this rewrite is now obsolete and harmless; the vendor copy stays for patch 2.
 2. **`load-dynamic` removed from the `ort` feature list.** Removing it lets us link ONNX Runtime statically. Combined with the explicit `download-binaries` and `copy-dylibs` features that [primer-speech/Cargo.toml](../../src/crates/primer-speech/Cargo.toml) lists for `ort`, this achieves a fully static `libonnxruntime` link with no `dlopen` failure at runtime.
 3. **Crate-level `#![allow(unused_variables, dead_code)]`** to silence two upstream warnings under Primer's `-D warnings` build profile.
 
-The patch ships as the entire vendored crate at [src/vendor/silero-vad-rust/](../../src/vendor/silero-vad-rust/) and is wired into [src/Cargo.toml](../../src/Cargo.toml) alongside `piper-rs` (see snippet in the previous section). Drop the vendor patch as soon as a `silero-vad-rust` release picks up the API surface and stable Rust supports `is_multiple_of`.
+The patch ships as the entire vendored crate at [src/vendor/silero-vad-rust/](../../src/vendor/silero-vad-rust/) and is wired into [src/Cargo.toml](../../src/Cargo.toml) alongside `piper-rs` (see snippet in the previous section). Drop the vendor patch once a `silero-vad-rust` release drops `load-dynamic` from its `ort` features.
 
 ## Why ort-sys is vendored at src/vendor/ort-sys/
 
@@ -304,7 +304,7 @@ It checks for the presence of `espeak-ng-data/phontab` rather than just the dire
 
 > **Gotcha:** Voice id must be passed explicitly. Pass `--voice <model-id>` matching the file stem of `--voice-onnx` (e.g. `--voice en_GB-alba-medium` for `en_GB-alba-medium.onnx`). Before this fix, `run_loop` hardcoded `VoiceProfile::default()` (`en_US-amy-medium`) as the voice profile passed to Piper's `open_session`, and Piper rejected any non-default voice with a model-id mismatch error. The CLI now also validates that `--voice` matches the `--voice-onnx` filename stem and errors at parse time if not.
 
-> **Gotcha:** Build with rustup, not Homebrew rust. This was already mentioned in [chapter 1](01-getting-started.md), but it bears repeating here because speech is where the bug surfaces hardest. [rust-toolchain.toml](../../src/rust-toolchain.toml) pins Rust 1.87+, but that pin is honoured only by rustup's proxy binaries. If a Homebrew-installed `cargo` shadows on `PATH`, Cargo silently falls back to whatever Homebrew has (often 1.86), and silero will fail to compile with a confusing trait-resolution error. Always invoke as `~/.cargo/bin/cargo` for any speech-feature build.
+> **Gotcha:** Build with rustup, not Homebrew rust. This was already mentioned in [chapter 1](01-getting-started.md), but it bears repeating here because speech is where the bug surfaces hardest. [rust-toolchain.toml](../../src/rust-toolchain.toml) pins Rust 1.100, but that pin is honoured only by rustup's proxy binaries. If a Homebrew-installed `cargo` shadows on `PATH`, Cargo silently uses whatever Homebrew has (older or newer than the pin), and builds and clippy results can differ from CI. Always invoke as `~/.cargo/bin/cargo` for any speech-feature build.
 
 > **Gotcha:** Voice rate is `0.9` (length_scale ≈ 1.111), not 1.0. Each phrase is followed by 200 ms of injected silence before the next chunk is pushed to cpal. Both numbers were tuned against the target audience: too fast and a 7-year-old loses the thread; too breathless and the pacing feels artificial. Adjust [`VoiceProfile.rate`](../../src/crates/primer-core/src/speech.rs) and the inter-chunk sleep in [voice_loop/state_machine.rs](../../src/crates/primer-speech/src/voice_loop/state_machine.rs) if needed, but treat it as a UX call, not a code call.
 

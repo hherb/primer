@@ -12,7 +12,7 @@ You need:
 - **(optional) espeak-ng** — only needed if you plan to run `--speech` mode. macOS: `brew install espeak-ng`. Debian/Ubuntu: `sudo apt install espeak-ng-data`.
 - **(optional) An Anthropic API key** — only needed if you plan to run the cloud backend. Free Ollama and the no-network stub backend both work without one.
 
-> **Gotcha:** Homebrew rust shadows rustup on `$PATH` and ignores `rust-toolchain.toml`, which pins the toolchain to **1.100** (the hard floor is 1.88, set by Tauri 2.11; the pin tracks a recent stable so editors' rust-analyzer stays compatible). Homebrew may not yet ship 1.100. Always invoke as `~/.cargo/bin/cargo` for primer commands, or remove Homebrew rust from your `$PATH`. If a build fails with a confusing edition or feature-flag error, this is almost always why.
+> **Gotcha:** Homebrew rust shadows rustup on `$PATH` and ignores `rust-toolchain.toml`, which pins the toolchain to **1.100** (the hard floor is 1.88, set by Tauri 2.11; the pin tracks a recent stable so editors' rust-analyzer stays compatible). Homebrew ships whatever is current, not the pinned version. Always invoke as `~/.cargo/bin/cargo` for primer commands, or remove Homebrew rust from your `$PATH`. If a build fails with a confusing edition or feature-flag error, this is almost always why.
 
 ## Cloning and the workspace layout
 

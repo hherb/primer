@@ -114,8 +114,8 @@ jobs:
             librsvg2-dev
 
       - name: Install Rust toolchain
-        # rust-toolchain.toml lives at src/rust-toolchain.toml — pinned
-        # to 1.87 + rustfmt + clippy. The action picks it up automatically
+        # rust-toolchain.toml lives at src/rust-toolchain.toml and pins the
+        # toolchain + its components. The action picks it up automatically
         # when invoked from the workspace root.
         uses: dtolnay/rust-toolchain@stable
         with:
