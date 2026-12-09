@@ -504,8 +504,9 @@ function setupTurnCompleteListener() {
     refreshSidebar(replyRow);
   });
   // Voice turns produce the same Turn records as text turns, so the same
-  // sidebar refresh applies. The voice event carries session_id +
-  // child_turn_index + primer_turn_index; we only need the refresh here.
+  // finalise + sidebar refresh applies. The voice event carries session_id
+  // + child_turn_index + primer_turn_index; the reply row is found as the
+  // streaming bubble instead, because voice rows carry the wrong index (#441).
   listen("primer://voice/response_complete", (_event) => {
     const replyRow = currentReplyRow();
     finaliseStreamingBubble({ aborted: false });
@@ -1231,8 +1232,9 @@ function finaliseStreamingBubble({ aborted }) {
 /// Called by voice.js for `primer://voice/response_chunk` events. On the
 /// first chunk for a given index, a new streaming bubble is created; on
 /// subsequent chunks the existing bubble's text is extended.  When the
-/// response_complete event fires, voice.js calls primerRefreshSidebar and
-/// the bubble remains on screen in its final (non-streaming) state.
+/// response_complete event fires, app.js's listener finalises the bubble
+/// (it stays on screen in its final, non-streaming state) and refreshes the
+/// sidebar, which marks a secondary-served reply.
 function appendPrimerChunk(turnIndex, text) {
   // If a streaming bubble for this turn index is already alive, append to it.
   if (

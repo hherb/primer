@@ -140,7 +140,9 @@ During a session, every reply that the secondary backend served is marked,
 whether the primary failed or the router sent the turn there on purpose: the
 desktop app puts a small "via <backend>" pill beside the reply, and the CLI
 prints a `Note:` line on stderr each time the serving backend changes. You
-can see which turns left the device.
+can see which recorded replies left the device. Text the secondary streamed
+but that was not kept as the reply (a cut-off attempt before a retry, or a
+reply that broke off mid-stream) gets no mark.
 
 **For absolute privacy, do nothing:** leave `--router-mode` at its `local-only`
 default and/or never provide an API key. With no API key the cloud leg cannot be

@@ -52,6 +52,10 @@ enum Leg {
     Secondary,
     /// The secondary starts serving, then the stream breaks.
     SecondaryBreaksMidStream,
+    /// The secondary serves a partial reply cut off by the token budget.
+    SecondaryTruncated,
+    /// The primary serves nothing before the token budget cuts it off.
+    PrimaryTruncatedEmpty,
     /// Both legs are down: a pre-stream error.
     Down,
 }
@@ -85,6 +89,16 @@ impl primer_core::inference::InferenceBackend for DecoratorDouble {
             Leg::SecondaryBreaksMidStream => {
                 params.report_secondary_served(SECONDARY_NAME);
                 vec![Err(PrimerError::Inference("mid-stream".into()))]
+            }
+            Leg::SecondaryTruncated => {
+                params.report_secondary_served(SECONDARY_NAME);
+                vec![
+                    Ok(chunk("partial", false)),
+                    Ok(finished(primer_core::inference::FinishReason::Length)),
+                ]
+            }
+            Leg::PrimaryTruncatedEmpty => {
+                vec![Ok(finished(primer_core::inference::FinishReason::Length))]
             }
         };
         Ok(Box::pin(futures::stream::iter(items)))
@@ -138,6 +152,47 @@ async fn last_secondary_served_follows_the_leg_that_served_each_reply() {
 
     dm.respond_to("six").await.unwrap_err();
     assert_eq!(dm.last_secondary_served(), None, "pre-stream error");
+}
+
+/// On a truncation retry the mark follows the attempt whose text is recorded:
+/// the last attempt, or the earlier partial when every tier truncated and the
+/// last attempt said nothing (issue #352).
+#[tokio::test]
+async fn last_secondary_served_follows_the_attempt_whose_text_is_recorded() {
+    let backend = Arc::new(DecoratorDouble(Mutex::new(
+        [
+            Leg::SecondaryTruncated,
+            Leg::Primary,
+            Leg::SecondaryTruncated,
+            Leg::PrimaryTruncatedEmpty,
+            Leg::PrimaryTruncatedEmpty,
+        ]
+        .into(),
+    )));
+    let knowledge = Arc::new(EmptyKnowledge);
+    let mut dm = DialogueManager::new(
+        test_learner(),
+        backend.clone(),
+        knowledge.clone(),
+        DialogueManagerStores::default(),
+        default_subsystems(),
+        PedagogyConfig::default(),
+    );
+
+    dm.respond_to("one").await.unwrap();
+    assert_eq!(
+        dm.last_secondary_served(),
+        None,
+        "the retry's primary served"
+    );
+
+    let reply = dm.respond_to("two").await.unwrap();
+    assert!(reply.starts_with("partial"), "{reply:?}");
+    assert_eq!(
+        dm.last_secondary_served(),
+        Some(SECONDARY_NAME.to_string()),
+        "the recorded partial came from the secondary"
+    );
 }
 
 #[tokio::test]

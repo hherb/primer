@@ -216,8 +216,11 @@ impl DialogueManager {
 
     /// Name of the secondary backend that served the most recent reply.
     /// `None` when the primary served it, when the backend has no
-    /// secondary leg, or when the last turn failed (issue #352). The GUI
-    /// marks the reply with it; the CLI prints a note when it changes.
+    /// secondary leg, or when the last turn failed (issue #352). A cancelled
+    /// (dropped) turn leaves the previous value until the next attempt. Text
+    /// that is shown but not recorded (a truncated attempt before a retry, a
+    /// reply that broke mid-stream) is never marked. The GUI marks the reply
+    /// with it; the CLI prints a note when it changes.
     pub fn last_secondary_served(&self) -> Option<String> {
         self.secondary_served.get()
     }

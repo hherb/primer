@@ -100,6 +100,9 @@ impl DialogueManager {
         // something. A clean (`Stop`) empty reply is left untouched — that
         // is the model genuinely answering nothing, pre-existing behaviour.
         let mut last_nonempty = String::new();
+        // Who served `last_nonempty`, so the secondary-served mark can
+        // follow the text when the fallback below records it.
+        let mut last_nonempty_served = None;
         loop {
             let (prompt, passage_count) = self.build_turn_prompt(child_input, intent, tier).await;
             let outcome = self
@@ -107,6 +110,7 @@ impl DialogueManager {
                 .await?;
             if !outcome.text.is_empty() {
                 last_nonempty = outcome.text.clone();
+                last_nonempty_served = self.secondary_served.get();
             }
             match (outcome.finish_reason, tier.next_tighter()) {
                 (FinishReason::Stop, _) => return Ok(outcome.text),
@@ -122,6 +126,10 @@ impl DialogueManager {
                     // final attempt's text, falling back to the last
                     // non-empty partial so we never record an empty turn.
                     let text = if outcome.text.is_empty() {
+                        match &last_nonempty_served {
+                            Some(name) => self.secondary_served.record(name),
+                            None => self.secondary_served.clear(),
+                        }
                         last_nonempty
                     } else {
                         outcome.text
