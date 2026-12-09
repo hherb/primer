@@ -148,6 +148,12 @@ pub struct TurnSignals {
     pub extractor_identifier: String,
     /// Stable identifier of the active comprehension classifier.
     pub comprehension_identifier: String,
+
+    /// Name of the secondary (fallback / routed) backend that served the
+    /// most recent reply; `None` when the main backend served it (issue
+    /// #352). Current, not lagged. The frontend marks that reply with a
+    /// `via <backend>` pill.
+    pub served_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

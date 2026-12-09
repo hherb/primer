@@ -628,6 +628,30 @@ async fn read_signals_empty_before_any_turn() {
     assert_eq!(signals.classifier_identifier, "stub");
     assert_eq!(signals.extractor_identifier, "stub");
     assert_eq!(signals.comprehension_identifier, "stub");
+    assert_eq!(signals.served_by, None);
+}
+
+/// A reply the fallback backend served is named in the signals snapshot;
+/// the frontend marks that reply with a `via <backend>` pill (issue #352).
+#[tokio::test]
+async fn read_signals_names_the_fallback_backend_that_served_the_reply() {
+    let home = TempDir::new().unwrap();
+    let mut cfg = stub_config_with_persistence(home.path());
+    // An ollama primary that nothing listens on: it builds (construction
+    // never probes), then fails every request before the stream starts.
+    cfg.backend.kind = "ollama".to_string();
+    cfg.backend.model = Some("m".to_string());
+    cfg.backend.ollama_url = "http://127.0.0.1:1".to_string();
+    cfg.backend.fallback_backend = Some("stub".to_string());
+    let active = build_active_session(home.path(), &cfg).await.unwrap();
+    assert!(active.backend_notice.is_none(), "both legs build");
+    let dm_arc = Arc::clone(&active.dialogue_manager);
+    assert_eq!(read_signals(&*dm_arc.lock().await).served_by, None);
+
+    run_turn(&dm_arc, "hello", |_, _| {}).await.unwrap();
+
+    let signals = read_signals(&*dm_arc.lock().await);
+    assert_eq!(signals.served_by.as_deref(), Some("stub"));
 }
 
 #[tokio::test]

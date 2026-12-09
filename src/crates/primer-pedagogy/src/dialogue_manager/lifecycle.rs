@@ -66,6 +66,7 @@ impl DialogueManager {
             vocab_settings: subsystems.vocab_settings,
             last_comprehension: None,
             last_break_suggested_at: None,
+            secondary_served: Default::default(),
             #[cfg(test)]
             clock_override: None,
             config,
@@ -135,6 +136,7 @@ impl DialogueManager {
         self.session = loaded;
         self.session.ended_at = None;
         self.last_break_suggested_at = None;
+        self.secondary_served.clear();
         self.refresh_summary_if_stale().await;
 
         // Rehydrate recent_assessments + current_engagement from persisted
@@ -210,6 +212,17 @@ impl DialogueManager {
             recent = history;
         }
         Ok(recent)
+    }
+
+    /// Name of the secondary backend that served the most recent reply.
+    /// `None` when the primary served it, when the backend has no
+    /// secondary leg, or when the last turn failed (issue #352). A cancelled
+    /// (dropped) turn leaves the previous value until the next attempt. Text
+    /// that is shown but not recorded (a truncated attempt before a retry, a
+    /// reply that broke mid-stream) is never marked. The GUI marks the reply
+    /// with it; the CLI prints a note when it changes.
+    pub fn last_secondary_served(&self) -> Option<String> {
+        self.secondary_served.get()
     }
 
     /// Last `PedagogicalIntent` selected by `decide_intent` (used by `--verbose`).
