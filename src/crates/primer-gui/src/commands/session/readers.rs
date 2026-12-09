@@ -334,5 +334,6 @@ pub(crate) fn read_signals(dm: &DialogueManager) -> TurnSignals {
         classifier_identifier: dm.classifier_identifier().to_string(),
         extractor_identifier: dm.extractor_identifier().to_string(),
         comprehension_identifier: dm.comprehension_identifier().to_string(),
+        served_by: dm.last_secondary_served(),
     }
 }

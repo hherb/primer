@@ -46,6 +46,9 @@ pub(crate) async fn run_repl(
     let mut stdout = io::stdout();
     let reader = stdin.lock();
 
+    // The secondary backend that served the previous reply, if it did (#352).
+    let mut served_by: Option<String> = None;
+
     for line in reader.lines() {
         let line = line?;
         let input = line.trim();
@@ -85,6 +88,16 @@ pub(crate) async fn run_repl(
                 } else {
                     eprintln!("\n(no response generated)\n");
                 }
+                // Say so once when replies start (or stop) coming from the
+                // fallback / routed backend. Only after a reply: a failed
+                // turn was served by nobody.
+                let now = dm.last_secondary_served();
+                if let Some(note) =
+                    crate::cli_support::served_by_note(served_by.as_deref(), now.as_deref())
+                {
+                    eprintln!("{note}\n");
+                }
+                served_by = now;
             }
             Err(PrimerError::Inference(inf)) => {
                 if prefix_printed {

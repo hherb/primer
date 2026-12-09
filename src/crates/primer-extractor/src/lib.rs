@@ -33,7 +33,7 @@ pub use stub::StubConceptExtractor;
 pub trait ConceptExtractor: Send + Sync {
     /// Stable identifier carrying impl + model-version. Future schema
     /// may persist this alongside extracted concepts so we can re-extract
-    /// the archive with a different model later. Examples: "llm:claude-haiku-4-5",
+    /// the archive with a different model later. Examples: "llm:cloud-anthropic:claude-haiku-4-5",
     /// "stub", "rule-based-v1".
     fn identifier(&self) -> &str;
 

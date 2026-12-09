@@ -21,6 +21,7 @@ pub mod modal_dialog_contract;
 pub mod paths;
 pub mod reasoning_markers;
 pub mod responsive_layout_contract;
+pub mod served_by_contract;
 pub mod state;
 pub mod types;
 pub mod validation;

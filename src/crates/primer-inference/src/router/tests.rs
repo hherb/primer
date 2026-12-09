@@ -95,6 +95,54 @@ async fn drive(mut s: TokenStream) -> Result<String> {
     Ok(out)
 }
 
+/// The name a routed call leaves in the caller's `secondary_served` slot
+/// (issue #352): the secondary's, whenever that leg serves, whether the
+/// router chose it or failed over to it.
+async fn served_by(
+    mode: RouterMode,
+    primary: Behavior,
+    secondary: Behavior,
+    intent: PedagogicalIntent,
+) -> Option<String> {
+    use primer_core::inference::ServedBySlot;
+    let (primary, _) = MockBackend::new("llamacpp:m", primary);
+    let (secondary, _) = MockBackend::new("cloud", secondary);
+    let r = RouterBackend::new(primary, secondary, mode);
+    let slot = ServedBySlot::default();
+    let params = GenerationParams {
+        secondary_served: Some(slot.clone()),
+        ..params_with(intent, 0)
+    };
+    let _ = r.generate_stream(&prompt(), &params).await;
+    slot.get()
+}
+
+#[tokio::test]
+async fn the_slot_names_the_secondary_whenever_it_serves() {
+    use PedagogicalIntent::Encouragement as Easy;
+    use RouterMode::{CloudPreferred, Hybrid};
+    let ok = || Behavior::Ok("x".into());
+    let down = || Behavior::PreStreamErr;
+
+    assert_eq!(served_by(Hybrid, ok(), ok(), Easy).await, None);
+    assert_eq!(
+        served_by(CloudPreferred, ok(), ok(), Easy).await.as_deref(),
+        Some("cloud"),
+        "routed to the secondary by choice"
+    );
+    assert_eq!(
+        served_by(Hybrid, down(), ok(), Easy).await.as_deref(),
+        Some("cloud"),
+        "failed over to the secondary"
+    );
+    assert_eq!(
+        served_by(CloudPreferred, ok(), down(), Easy).await,
+        None,
+        "failed over to the primary"
+    );
+    assert_eq!(served_by(Hybrid, down(), down(), Easy).await, None);
+}
+
 #[tokio::test]
 async fn hybrid_high_score_routes_to_secondary() {
     let (primary, pcalls) = MockBackend::new("llamacpp:m", Behavior::Ok("LOCAL".into()));

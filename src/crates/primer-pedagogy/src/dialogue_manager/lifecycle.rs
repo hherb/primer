@@ -66,6 +66,7 @@ impl DialogueManager {
             vocab_settings: subsystems.vocab_settings,
             last_comprehension: None,
             last_break_suggested_at: None,
+            secondary_served: Default::default(),
             #[cfg(test)]
             clock_override: None,
             config,
@@ -135,21 +136,15 @@ impl DialogueManager {
         self.session = loaded;
         self.session.ended_at = None;
         self.last_break_suggested_at = None;
+        self.secondary_served.clear();
         self.refresh_summary_if_stale().await;
 
         // Rehydrate recent_assessments + current_engagement from persisted
-        // classifications. Filtered by the current classifier's identifier so
-        // resuming with a different classifier starts a fresh trajectory rather
+        // classifications. Filtered by the current classifier's identifier (and
+        // its legacy identifier, #316) so resuming with a different classifier starts a fresh trajectory rather
         // than mixing outputs from different classifiers.
-        if let Some(store) = self.storage.as_ref() {
-            match store
-                .load_recent_assessments(
-                    self.session.id,
-                    self.classifier.identifier(),
-                    self.classifier_settings.history_depth,
-                )
-                .await
-            {
+        if let Some(store) = self.storage.clone() {
+            match self.load_assessment_history(store.as_ref()).await {
                 Ok(recent) => {
                     // Mirror the live path's confidence gate (`apply_assessment`):
                     // every Ok classification is persisted, including
@@ -192,6 +187,42 @@ impl DialogueManager {
             }
         }
         Ok(())
+    }
+
+    /// The active classifier's stored trajectory for the current session,
+    /// oldest first, at most `history_depth` rows: the rows under its
+    /// identifier and, when those don't fill the window, the rows under its
+    /// legacy identifier before them (issue #316).
+    async fn load_assessment_history(
+        &self,
+        store: &dyn primer_core::storage::SessionStore,
+    ) -> Result<Vec<primer_core::classifier::EngagementAssessment>> {
+        let depth = self.classifier_settings.history_depth;
+        let mut recent = store
+            .load_recent_assessments(self.session.id, self.classifier.identifier(), depth)
+            .await?;
+        // shortcut: treats every legacy-id row as older than every current-id
+        // row, which holds unless a pre-#316 build wrote to this DB afterwards;
+        // upgrade to one multi-id query if that order ever matters.
+        if let (Some(legacy), true) = (self.classifier.legacy_identifier(), recent.len() < depth) {
+            let mut history = store
+                .load_recent_assessments(self.session.id, legacy, depth - recent.len())
+                .await?;
+            history.append(&mut recent);
+            recent = history;
+        }
+        Ok(recent)
+    }
+
+    /// Name of the secondary backend that served the most recent reply.
+    /// `None` when the primary served it, when the backend has no
+    /// secondary leg, or when the last turn failed (issue #352). A cancelled
+    /// (dropped) turn leaves the previous value until the next attempt. Text
+    /// that is shown but not recorded (a truncated attempt before a retry, a
+    /// reply that broke mid-stream) is never marked. The GUI marks the reply
+    /// with it; the CLI prints a note when it changes.
+    pub fn last_secondary_served(&self) -> Option<String> {
+        self.secondary_served.get()
     }
 
     /// Last `PedagogicalIntent` selected by `decide_intent` (used by `--verbose`).

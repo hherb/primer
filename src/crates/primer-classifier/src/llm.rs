@@ -19,6 +19,8 @@ pub struct LlmEngagementClassifier {
     backend: Arc<dyn InferenceBackend>,
     settings: ClassifierSettings,
     identifier: String,
+    /// The pre-#316 `llm:{model}` form.
+    legacy_identifier: String,
 }
 
 impl LlmEngagementClassifier {
@@ -27,11 +29,15 @@ impl LlmEngagementClassifier {
         model: String,
         settings: ClassifierSettings,
     ) -> Self {
-        let identifier = format!("llm:{model}");
+        // Same shape as the extractor and comprehension ids: the backend is
+        // named so one model on two backends stays distinguishable (#316).
+        let identifier = format!("llm:{}:{}", backend.name(), model);
+        let legacy_identifier = format!("llm:{model}");
         Self {
             backend,
             settings,
             identifier,
+            legacy_identifier,
         }
     }
 }
@@ -40,6 +46,10 @@ impl LlmEngagementClassifier {
 impl EngagementClassifier for LlmEngagementClassifier {
     fn identifier(&self) -> &str {
         &self.identifier
+    }
+
+    fn legacy_identifier(&self) -> Option<&str> {
+        Some(&self.legacy_identifier)
     }
 
     async fn classify(&self, ctx: EngagementContext<'_>) -> Result<EngagementAssessment> {
@@ -51,6 +61,7 @@ impl EngagementClassifier for LlmEngagementClassifier {
             stop_sequences: vec![],
             routing: None,
             max_retry_attempts: None,
+            secondary_served: None,
         };
         let raw = match self.backend.generate(&prompt, &params).await {
             Ok(r) => r,
@@ -247,15 +258,22 @@ mod tests {
         }
     }
 
+    /// The id names the backend too, like the extractor's and the
+    /// comprehension classifier's; the pre-#316 `llm:{model}` form is kept
+    /// as the legacy id so rows stored under it stay readable.
     #[test]
-    fn identifier_includes_model_name() {
+    fn identifier_names_backend_and_model() {
         let backend = Arc::new(CannedBackend("{}".into())) as Arc<dyn InferenceBackend>;
         let c = LlmEngagementClassifier::new(
-            backend,
+            backend.clone(),
             "claude-haiku-4-5".into(),
             ClassifierSettings::default(),
         );
-        assert_eq!(c.identifier(), "llm:claude-haiku-4-5");
+        assert_eq!(
+            c.identifier(),
+            format!("llm:{}:claude-haiku-4-5", backend.name())
+        );
+        assert_eq!(c.legacy_identifier(), Some("llm:claude-haiku-4-5"));
     }
 
     #[tokio::test]
