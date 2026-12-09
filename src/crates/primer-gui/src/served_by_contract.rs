@@ -5,8 +5,7 @@
 //! secondary leg, [`crate::types::TurnSignals::served_by`] names that
 //! backend. The frontend must mark the reply that just completed, in text
 //! and in voice mode. It marks the *row that finished streaming*, not a row
-//! found by turn index: voice-mode rows are numbered by the voice loop, not
-//! by the session.
+//! found by turn index: a reply the session did not record has no index.
 //!
 //! There is no JS test runner in this crate, so, like
 //! [`crate::voice_stop_contract`], the guard `include_str!`s the UI assets

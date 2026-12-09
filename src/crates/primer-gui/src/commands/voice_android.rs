@@ -104,9 +104,13 @@ pub async fn start_voice_mode_android<R: tauri::Runtime>(
     //    `is_speaking` flag (the cpal-only no-barge-in mechanism does not
     //    apply — the recognizer is the audio source, not a ringbuf).
     let dm_arc = Arc::clone(&active_session.dialogue_manager);
-    let observer = crate::voice::observer::TauriEventObserver::new(app.clone(), locale);
-    let responder: Box<dyn primer_speech::voice_loop::Responder + 'static> =
-        Box::new(crate::voice::responder::ArcDmResponder::new(dm_arc));
+    let responder = crate::voice::responder::ArcDmResponder::new(dm_arc);
+    let observer = crate::voice::observer::TauriEventObserver::new(
+        app.clone(),
+        locale,
+        responder.indices_slot(),
+    );
+    let responder: Box<dyn primer_speech::voice_loop::Responder + 'static> = Box::new(responder);
 
     let (handle, join) = primer_speech::voice_loop::run_loop(
         backends,

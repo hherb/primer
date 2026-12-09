@@ -507,13 +507,22 @@ function setupTurnCompleteListener() {
     refreshSidebar(replyRow);
   });
   // Voice turns produce the same Turn records as text turns, so the same
-  // finalise + sidebar refresh applies. The voice event carries session_id
-  // + child_turn_index + primer_turn_index; the reply row is found as the
-  // streaming bubble instead, because voice rows carry the wrong index (#441).
-  listen("primer://voice/response_complete", (_event) => {
+  // finalise + sidebar refresh applies. The voice event carries the
+  // exchange's true session turn indices, which the two rows get here
+  // (#441); until then the reply row is known only as the streaming bubble.
+  listen("primer://voice/response_complete", (event) => {
     const replyRow = currentReplyRow();
+    retagVoiceExchange(replyRow, event.payload);
     finaliseStreamingBubble({ aborted: false });
     refreshSidebar(replyRow);
+  });
+  // A quit phrase ("bye") is shown, but the loop exits before any LLM call,
+  // so it is not a session turn: give back the index its bubble claimed.
+  // The text session lives on after this exit (#441).
+  listen("primer://voice/exit", (event) => {
+    if (event.payload?.reason !== "keyword") return;
+    setTurnIndex(lastChildRow(), null);
+    state.nextTurnIndex -= 1;
   });
 }
 
@@ -1204,8 +1213,8 @@ function currentReplyRow() {
 /// Mark a reply the secondary (fallback / routed) backend served with a
 /// "via <backend>" pill (issue #352). `backend` is `TurnSignals.served_by`:
 /// null when the main backend served the reply. The row is the one that
-/// just finished streaming, not one found by `data-turn-index`: voice-mode
-/// rows are numbered by the voice loop, not by the session.
+/// just finished streaming, not one found by `data-turn-index`: a reply the
+/// session did not record has no index.
 function markServedBy(row, backend) {
   if (!backend || row.querySelector(".served-by-pill")) return;
   const pill = document.createElement("span");
@@ -1241,20 +1250,50 @@ function finaliseStreamingBubble({ aborted }) {
   state.streamingPrimerEl = null;
 }
 
-/// Append a text chunk to the streaming Primer bubble for `turnIndex`.
+/// Set or clear a bubble row's `data-turn-index`. A null `index` means
+/// the session holds no turn for this bubble, so nothing may address it.
+function setTurnIndex(row, index) {
+  if (!row) return;
+  if (index == null) row.removeAttribute("data-turn-index");
+  else row.dataset.turnIndex = String(index);
+}
+
+/// The newest child bubble row, or undefined when there is none.
+function lastChildRow() {
+  const rows = dom.chatScroll.querySelectorAll(".bubble-row.is-child");
+  return rows[rows.length - 1];
+}
+
+/// Give the voice exchange that just completed its true indices in the
+/// backend's `session.turns` (issue #441). `payload` is the
+/// `primer://voice/response_complete` event: a null index means that turn
+/// was not recorded (the reply after an inference error or a cancel). The
+/// child row is the last one: the next transcript cannot arrive before
+/// this event. `replyRow` is null when the reply was empty.
+function retagVoiceExchange(replyRow, payload) {
+  setTurnIndex(lastChildRow(), payload.child_turn_index);
+  setTurnIndex(replyRow, payload.primer_turn_index);
+  state.nextTurnIndex = payload.next_turn_index;
+}
+
+/// Append a text chunk to the streaming Primer bubble for the voice loop's
+/// reply number `voiceTurn`.
 ///
 /// Called by voice.js for `primer://voice/response_chunk` events. On the
-/// first chunk for a given index, a new streaming bubble is created; on
+/// first chunk for a given reply, a new streaming bubble is created; on
 /// subsequent chunks the existing bubble's text is extended.  When the
-/// response_complete event fires, app.js's listener finalises the bubble
-/// (it stays on screen in its final, non-streaming state) and refreshes the
-/// sidebar, which marks a secondary-served reply.
-function appendPrimerChunk(turnIndex, text) {
-  // If a streaming bubble for this turn index is already alive, append to it.
+/// response_complete event fires, app.js's listener gives the row its
+/// session turn index, finalises the bubble (it stays on screen in its
+/// final, non-streaming state) and refreshes the sidebar, which marks a
+/// secondary-served reply. `voiceTurn` is the loop's own 0-based counter,
+/// not a session turn index, so it goes in `data-voice-turn` and the row
+/// has no `data-turn-index` until the reply completes (#441).
+function appendPrimerChunk(voiceTurn, text) {
+  // If a streaming bubble for this reply is already alive, append to it.
   if (
     state.streamingPrimerEl &&
     state.streamingPrimerEl.parentElement &&
-    state.streamingPrimerEl.parentElement.dataset.turnIndex === String(turnIndex)
+    state.streamingPrimerEl.parentElement.dataset.voiceTurn === String(voiceTurn)
   ) {
     state.streamingPrimerEl.textContent += text;
     scrollToBottom();
@@ -1266,11 +1305,11 @@ function appendPrimerChunk(turnIndex, text) {
     state.streamingPrimerEl.classList.remove("is-streaming");
     state.streamingPrimerEl = null;
   }
-  // Start a new streaming bubble with the given turn index.
+  // Start a new streaming bubble for this reply.
   hideEmptyState();
   const row = document.createElement("div");
   row.className = "bubble-row is-primer";
-  row.dataset.turnIndex = String(turnIndex);
+  row.dataset.voiceTurn = String(voiceTurn);
   const bubble = document.createElement("div");
   bubble.className = "bubble is-streaming";
   bubble.textContent = text;
