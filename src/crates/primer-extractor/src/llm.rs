@@ -21,6 +21,7 @@ pub struct LlmConceptExtractor {
     backend: Arc<dyn InferenceBackend>,
     settings: ExtractorSettings,
     identifier: String,
+    failures: primer_core::subsystem::FailureStreak,
 }
 
 impl LlmConceptExtractor {
@@ -42,6 +43,7 @@ impl LlmConceptExtractor {
             backend,
             settings,
             identifier,
+            failures: Default::default(),
         }
     }
 }
@@ -50,6 +52,10 @@ impl LlmConceptExtractor {
 impl ConceptExtractor for LlmConceptExtractor {
     fn identifier(&self) -> &str {
         &self.identifier
+    }
+
+    fn consecutive_failures(&self) -> u32 {
+        self.failures.get()
     }
 
     async fn extract(&self, ctx: ExtractionContext<'_>) -> Result<ConceptExtraction> {
@@ -67,12 +73,15 @@ impl ConceptExtractor for LlmConceptExtractor {
             Ok(r) => r,
             Err(e) => {
                 warn!(extractor = %self.identifier, error = ?e, "extractor backend call failed");
+                self.failures.record(false);
                 return Ok(ConceptExtraction::empty());
             }
         };
 
         let truncated = truncate_to_chars(&raw, self.settings.max_output_chars);
-        match parse_extraction_output(truncated, self.settings.per_concept_chars) {
+        let parsed = parse_extraction_output(truncated, self.settings.per_concept_chars);
+        self.failures.record(parsed.is_ok());
+        match parsed {
             Ok(mut e) => {
                 truncate_concept_lists(&mut e, self.settings.max_concepts_per_speaker);
                 Ok(e)

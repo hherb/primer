@@ -38,5 +38,14 @@ pub trait ComprehensionClassifier: Send + Sync {
     /// `"stub"`.
     fn identifier(&self) -> &str;
 
+    /// How many calls in a row have soft-failed (a backend error or
+    /// unparseable output); 0 after a success. Errors never propagate, so
+    /// this is the only sign that the subsystem has stopped recording
+    /// (issue #352 item 4). Implementations that cannot fail keep the
+    /// default.
+    fn consecutive_failures(&self) -> u32 {
+        0
+    }
+
     async fn classify(&self, ctx: ComprehensionContext<'_>) -> Result<ComprehensionResult>;
 }

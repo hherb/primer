@@ -13,6 +13,8 @@ use primer_core::error::Result;
 use primer_core::extractor::{ConceptExtraction, ExtractionContext};
 
 pub mod consts;
+#[cfg(test)]
+mod failure_streak_tests;
 pub mod llm;
 pub mod settings;
 pub mod stub;
@@ -36,6 +38,15 @@ pub trait ConceptExtractor: Send + Sync {
     /// the archive with a different model later. Examples: "llm:cloud-anthropic:claude-haiku-4-5",
     /// "stub", "rule-based-v1".
     fn identifier(&self) -> &str;
+
+    /// How many calls in a row have soft-failed (a backend error or
+    /// unparseable output); 0 after a success. Errors never propagate, so
+    /// this is the only sign that the subsystem has stopped recording
+    /// (issue #352 item 4). Implementations that cannot fail keep the
+    /// default.
+    fn consecutive_failures(&self) -> u32 {
+        0
+    }
 
     async fn extract(&self, ctx: ExtractionContext<'_>) -> Result<ConceptExtraction>;
 }

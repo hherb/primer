@@ -629,6 +629,7 @@ async fn read_signals_empty_before_any_turn() {
     assert_eq!(signals.extractor_identifier, "stub");
     assert_eq!(signals.comprehension_identifier, "stub");
     assert_eq!(signals.served_by, None);
+    assert_eq!(signals.subsystem_notice, None);
 }
 
 /// A reply the fallback backend served is named in the signals snapshot;
@@ -652,6 +653,38 @@ async fn read_signals_names_the_fallback_backend_that_served_the_reply() {
 
     let signals = read_signals(&*dm_arc.lock().await);
     assert_eq!(signals.served_by.as_deref(), Some("stub"));
+}
+
+/// Issue #352 item 4: a classifier override that points at a dead server
+/// builds fine and then soft-fails every turn. After a few turns the
+/// signals carry a notice naming it; one failure alone shows nothing.
+#[tokio::test]
+async fn read_signals_reports_a_subsystem_that_keeps_failing() {
+    use primer_core::consts::pedagogy::SUBSYSTEM_FAILURE_NOTICE_STREAK;
+
+    let home = TempDir::new().unwrap();
+    let mut cfg = stub_config_with_persistence(home.path());
+    cfg.classifier.match_main = false;
+    cfg.classifier.kind = Some("ollama".to_string());
+    cfg.classifier.model = Some("m".to_string());
+    // Nothing listens here; the stub main backend does not use the URL.
+    cfg.backend.ollama_url = "http://127.0.0.1:1".to_string();
+    let active = build_active_session(home.path(), &cfg).await.unwrap();
+    let dm_arc = Arc::clone(&active.dialogue_manager);
+
+    // A turn's classifier call is counted when the next turn starts, so the
+    // streak reaches the threshold one turn later.
+    for turn in 1..=SUBSYSTEM_FAILURE_NOTICE_STREAK + 1 {
+        run_turn(&dm_arc, "hello", |_, _| {}).await.unwrap();
+        let notice = read_signals(&*dm_arc.lock().await).subsystem_notice;
+        if turn <= SUBSYSTEM_FAILURE_NOTICE_STREAK {
+            assert_eq!(notice, None, "after turn {turn}");
+        } else {
+            let notice = notice.expect("the classifier has failed every turn");
+            assert!(notice.contains("engagement classifier"), "{notice}");
+            assert!(!notice.contains("extractor"), "{notice}");
+        }
+    }
 }
 
 #[tokio::test]

@@ -775,3 +775,58 @@ async fn post_response_chain_skips_comprehension_on_empty_extraction() {
         "save_comprehensions must not be invoked when extraction is empty; got {comp_captures:?}"
     );
 }
+
+/// Issue #352 item 4: a subsystem whose backend is down soft-fails on every
+/// turn. The manager reports it once the streak reaches the threshold, and
+/// not before, so a single transient failure stays log-only.
+#[tokio::test]
+async fn a_subsystem_that_keeps_failing_is_reported_once_the_streak_is_reached() {
+    use primer_classifier::LlmEngagementClassifier;
+    use primer_core::consts::pedagogy::SUBSYSTEM_FAILURE_NOTICE_STREAK;
+    use primer_core::inference::{GenerationParams, InferenceBackend, Prompt, TokenStream};
+    use primer_core::subsystem::Subsystem;
+
+    /// A server that refuses every request.
+    struct DownBackend;
+
+    #[async_trait]
+    impl InferenceBackend for DownBackend {
+        fn name(&self) -> &str {
+            "down-test"
+        }
+        async fn is_available(&self) -> bool {
+            false
+        }
+        async fn generate_stream(&self, _: &Prompt, _: &GenerationParams) -> Result<TokenStream> {
+            Err(PrimerError::Inference("connection refused".into()))
+        }
+    }
+
+    let mut subsystems = default_subsystems();
+    subsystems.classifier = Arc::new(LlmEngagementClassifier::new(
+        Arc::new(DownBackend),
+        "m".into(),
+        subsystems.classifier_settings.clone(),
+    ));
+    let mut dm = DialogueManager::new(
+        test_learner(),
+        Arc::new(RepeatingBackend),
+        Arc::new(EmptyKnowledge),
+        DialogueManagerStores::default(),
+        subsystems,
+        PedagogyConfig::default(),
+    );
+
+    for turn in 1..=SUBSYSTEM_FAILURE_NOTICE_STREAK {
+        dm.respond_to_streaming("why?", |_| {}).await.unwrap();
+        dm.await_pending_background().await;
+        let expected = if turn < SUBSYSTEM_FAILURE_NOTICE_STREAK {
+            vec![]
+        } else {
+            // Only the classifier: the stub extractor and comprehension
+            // classifier cannot fail.
+            vec![Subsystem::EngagementClassifier]
+        };
+        assert_eq!(dm.failing_subsystems(), expected, "after turn {turn}");
+    }
+}

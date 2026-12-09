@@ -12,6 +12,8 @@ use primer_core::classifier::{EngagementAssessment, EngagementContext};
 use primer_core::error::Result;
 
 pub mod consts;
+#[cfg(test)]
+mod failure_streak_tests;
 pub mod llm;
 pub mod settings;
 pub mod stub;
@@ -43,6 +45,15 @@ pub trait EngagementClassifier: Send + Sync {
     /// served the same model; that ambiguity is accepted.
     fn legacy_identifier(&self) -> Option<&str> {
         None
+    }
+
+    /// How many calls in a row have soft-failed (a backend error or
+    /// unparseable output); 0 after a success. Errors never propagate, so
+    /// this is the only sign that the subsystem has stopped recording
+    /// (issue #352 item 4). Implementations that cannot fail keep the
+    /// default.
+    fn consecutive_failures(&self) -> u32 {
+        0
     }
 
     async fn classify(&self, ctx: EngagementContext<'_>) -> Result<EngagementAssessment>;

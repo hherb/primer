@@ -154,6 +154,12 @@ pub struct TurnSignals {
     /// #352). Current, not lagged. The frontend marks that reply with a
     /// `via <backend>` pill.
     pub served_by: Option<String>,
+
+    /// The line to show while analysis subsystems keep failing, for example
+    /// a classifier override that points at a dead server; `None` while all
+    /// three are healthy (issue #352 item 4). Lagged, like the cards: a
+    /// turn's failures are counted by the time the next turn starts.
+    pub subsystem_notice: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

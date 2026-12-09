@@ -24,6 +24,7 @@ pub struct LlmComprehensionClassifier {
     backend: Arc<dyn InferenceBackend>,
     settings: ComprehensionSettings,
     identifier: String,
+    failures: primer_core::subsystem::FailureStreak,
 }
 
 impl LlmComprehensionClassifier {
@@ -41,6 +42,7 @@ impl LlmComprehensionClassifier {
             backend,
             settings,
             identifier,
+            failures: Default::default(),
         }
     }
 }
@@ -49,6 +51,10 @@ impl LlmComprehensionClassifier {
 impl ComprehensionClassifier for LlmComprehensionClassifier {
     fn identifier(&self) -> &str {
         &self.identifier
+    }
+
+    fn consecutive_failures(&self) -> u32 {
+        self.failures.get()
     }
 
     async fn classify(&self, ctx: ComprehensionContext<'_>) -> Result<ComprehensionResult> {
@@ -70,17 +76,20 @@ impl ComprehensionClassifier for LlmComprehensionClassifier {
             Ok(r) => r,
             Err(e) => {
                 warn!(classifier = %self.identifier, error = ?e, "comprehension backend call failed");
+                self.failures.record(false);
                 return Ok(ComprehensionResult::empty());
             }
         };
 
         let truncated = truncate_to_chars(&raw, self.settings.max_output_chars);
-        match parse_classification_output(
+        let parsed = parse_classification_output(
             truncated,
             ctx.candidate_concepts,
             self.settings.evidence_max_chars,
             self.settings.confidence_threshold,
-        ) {
+        );
+        self.failures.record(parsed.is_ok());
+        match parsed {
             Ok(r) => Ok(r),
             Err(reason) => {
                 let snippet: String = truncated

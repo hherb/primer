@@ -24,6 +24,7 @@ const dom = {
   errorBanner: document.getElementById("error-banner"),
   backendNoticeBanner: document.getElementById("backend-notice-banner"),
   retrievalNoticeBanner: document.getElementById("retrieval-notice-banner"),
+  subsystemNoticeBanner: document.getElementById("subsystem-notice-banner"),
   composer: document.getElementById("composer"),
   input: document.getElementById("input"),
   send: document.getElementById("send"),
@@ -204,6 +205,7 @@ function resetSessionHeader() {
   dom.sessionInfo.innerHTML = `<span class="muted">No session</span>`;
   dom.backendNoticeBanner.hidden = true;
   dom.retrievalNoticeBanner.hidden = true;
+  dom.subsystemNoticeBanner.hidden = true;
 }
 
 function setupSettingsButton() {
@@ -239,6 +241,7 @@ async function handleSessionReady({ info, shouldReplay }) {
   // A failed info fetch below must not leave the previous session's notice up.
   dom.backendNoticeBanner.hidden = true;
   dom.retrievalNoticeBanner.hidden = true;
+  dom.subsystemNoticeBanner.hidden = true;
 
   const sessionInfo =
     info ?? (await invoke("current_session_info").catch(() => null));
@@ -746,11 +749,22 @@ async function refreshSignals(replyRow = null) {
   try {
     const signals = await invoke("get_turn_signals");
     renderSignals(signals);
+    renderSubsystemNotice(signals);
     if (replyRow && signals) markServedBy(replyRow, signals.served_by);
   } catch (err) {
     // Sidebar errors are non-critical — log but don't surface.
     console.warn("get_turn_signals failed:", err);
   }
+}
+
+/// Show the notice for analysis subsystems that keep failing (issue #352
+/// item 4), and hide it once they recover. `signals.subsystem_notice` is
+/// null while the classifier, extractor and comprehension classifier are
+/// healthy, or when there is no session.
+function renderSubsystemNotice(signals) {
+  const notice = signals?.subsystem_notice;
+  dom.subsystemNoticeBanner.textContent = notice || "";
+  dom.subsystemNoticeBanner.hidden = !notice;
 }
 
 async function refreshLearner() {

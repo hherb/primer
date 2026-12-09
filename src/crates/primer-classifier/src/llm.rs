@@ -21,6 +21,7 @@ pub struct LlmEngagementClassifier {
     identifier: String,
     /// The pre-#316 `llm:{model}` form.
     legacy_identifier: String,
+    failures: primer_core::subsystem::FailureStreak,
 }
 
 impl LlmEngagementClassifier {
@@ -38,6 +39,7 @@ impl LlmEngagementClassifier {
             settings,
             identifier,
             legacy_identifier,
+            failures: Default::default(),
         }
     }
 }
@@ -50,6 +52,10 @@ impl EngagementClassifier for LlmEngagementClassifier {
 
     fn legacy_identifier(&self) -> Option<&str> {
         Some(&self.legacy_identifier)
+    }
+
+    fn consecutive_failures(&self) -> u32 {
+        self.failures.get()
     }
 
     async fn classify(&self, ctx: EngagementContext<'_>) -> Result<EngagementAssessment> {
@@ -67,6 +73,7 @@ impl EngagementClassifier for LlmEngagementClassifier {
             Ok(r) => r,
             Err(e) => {
                 warn!(classifier = %self.identifier, error = ?e, "classifier backend call failed");
+                self.failures.record(false);
                 return Ok(EngagementAssessment::unknown_low_confidence(format!(
                     "backend error: {e}"
                 )));
@@ -76,7 +83,9 @@ impl EngagementClassifier for LlmEngagementClassifier {
         // Truncate to settings.max_output_chars (char-boundary-safe) before parsing.
         let truncated = truncate_to_chars(&raw, self.settings.max_output_chars);
 
-        match parse_classification_output(truncated) {
+        let parsed = parse_classification_output(truncated);
+        self.failures.record(parsed.is_ok());
+        match parsed {
             Ok(a) => Ok(a),
             Err(reason) => {
                 let snippet: String = truncated.chars().take(200).collect();

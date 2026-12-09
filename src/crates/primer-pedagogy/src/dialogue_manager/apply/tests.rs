@@ -433,3 +433,20 @@ fn apply_comprehension_leaves_box_unchanged_on_subthreshold_assessment() {
     assert_eq!(learner.concepts[0].depth, UnderstandingDepth::Comprehension);
     assert_eq!(learner.concepts[0].box_level, 2);
 }
+
+// ─── at_failure_streak ────────────────────────────────────────────
+
+#[test]
+fn at_failure_streak_keeps_only_the_subsystems_at_or_past_the_threshold() {
+    use Subsystem::{ComprehensionClassifier, ConceptExtractor, EngagementClassifier};
+    let streaks = [
+        (EngagementClassifier, 3),
+        (ConceptExtractor, 2),
+        (ComprehensionClassifier, 7),
+    ];
+    assert_eq!(
+        at_failure_streak(&streaks, 3),
+        vec![EngagementClassifier, ComprehensionClassifier]
+    );
+    assert!(at_failure_streak(&streaks, 8).is_empty());
+}

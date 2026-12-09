@@ -335,5 +335,6 @@ pub(crate) fn read_signals(dm: &DialogueManager) -> TurnSignals {
         extractor_identifier: dm.extractor_identifier().to_string(),
         comprehension_identifier: dm.comprehension_identifier().to_string(),
         served_by: dm.last_secondary_served(),
+        subsystem_notice: primer_engine::subsystem_failure_notice(&dm.failing_subsystems()),
     }
 }

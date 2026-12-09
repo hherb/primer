@@ -3,6 +3,9 @@
 //! file under the size guideline (behaviour-preserving; #352 item 2 added
 //! the `FallbackIdentical` variant).
 
+use primer_core::consts::pedagogy::SUBSYSTEM_FAILURE_NOTICE_STREAK;
+use primer_core::subsystem::Subsystem;
+
 /// A non-fatal degradation of the configured fallback / router legs,
 /// returned by [`build_main_backend`](super::build_main_backend) so a UI can tell the user instead of
 /// leaving it in a `tracing::warn!` nobody sees (issues #347, #338).
@@ -93,4 +96,39 @@ pub fn served_identity(
         ),
         _ => (kind.to_string(), main_model.to_string()),
     }
+}
+
+/// The user-facing line for analysis subsystems that keep failing (issue
+/// #352 item 4), or `None` when `failing` is empty. `failing` is
+/// `DialogueManager::failing_subsystems`. English-only and operator-facing,
+/// like [`BackendNotice`]'s `Display`; it names both the CLI flags and the
+/// GUI Settings section of each subsystem (#341).
+pub fn subsystem_failure_notice(failing: &[Subsystem]) -> Option<String> {
+    if failing.is_empty() {
+        return None;
+    }
+    let named: Vec<String> = failing
+        .iter()
+        .map(|subsystem| {
+            let (what, flag, section) = match subsystem {
+                Subsystem::EngagementClassifier => {
+                    ("engagement classifier", "classifier", "Classifier")
+                }
+                Subsystem::ConceptExtractor => ("concept extractor", "extractor", "Extractor"),
+                Subsystem::ComprehensionClassifier => {
+                    ("comprehension classifier", "comprehension", "Comprehension")
+                }
+            };
+            format!(
+                "the {what} (`--{flag}-backend` / `--{flag}-model`, \
+                 or Settings → {section} subsystem)"
+            )
+        })
+        .collect();
+    Some(format!(
+        "Not being recorded, after {SUBSYSTEM_FAILURE_NOTICE_STREAK} or more failed turns in a \
+         row: {}. Check that each one's server is running and has its model; the log has the \
+         errors.",
+        named.join("; ")
+    ))
 }
