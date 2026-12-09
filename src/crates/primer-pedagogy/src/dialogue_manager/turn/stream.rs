@@ -45,8 +45,11 @@ impl DialogueManager {
                 intent,
                 retrieved_passages: passage_count,
             }),
+            secondary_served: Some(self.secondary_served.clone()),
             ..GenerationParams::default()
         };
+        // Each attempt starts clean, so the slot describes the last one.
+        self.secondary_served.clear();
         let mut stream = self.inference.generate_stream(prompt, &params).await?;
 
         let mut accumulated = String::new();

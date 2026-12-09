@@ -627,3 +627,18 @@ mod embedder_backend_default_tests {
         assert_eq!(cli.embedder_backend, "stub");
     }
 }
+
+/// The REPL prints one stderr note each time the backend serving replies
+/// changes (issue #352), and nothing while it stays the same.
+#[test]
+fn served_by_note_reports_only_a_change() {
+    use super::served_by_note;
+    assert_eq!(served_by_note(None, None), None);
+    assert_eq!(served_by_note(Some("cloud-x"), Some("cloud-x")), None);
+
+    let to_secondary = served_by_note(None, Some("cloud-x")).expect("a change");
+    assert!(to_secondary.contains("cloud-x"), "{to_secondary}");
+    let back = served_by_note(Some("cloud-x"), None).expect("a change");
+    assert!(back.contains("main backend"), "{back}");
+    assert_ne!(to_secondary, back);
+}

@@ -496,17 +496,20 @@ function setupChunkListener() {
 function setupTurnCompleteListener() {
   listen("primer://turn_complete", (event) => {
     state.sessionId = event.payload.session_id;
+    const replyRow = currentReplyRow();
     finaliseStreamingBubble({ aborted: false });
     setComposerState("idle");
     // Fire-and-forget — sidebar updates are non-critical; a failure
     // here shouldn't deny the user the chat surface.
-    refreshSidebar();
+    refreshSidebar(replyRow);
   });
   // Voice turns produce the same Turn records as text turns, so the same
   // sidebar refresh applies. The voice event carries session_id +
   // child_turn_index + primer_turn_index; we only need the refresh here.
   listen("primer://voice/response_complete", (_event) => {
-    refreshSidebar();
+    const replyRow = currentReplyRow();
+    finaliseStreamingBubble({ aborted: false });
+    refreshSidebar(replyRow);
   });
 }
 
@@ -732,14 +735,17 @@ function setupSidebarToggle() {
 /// Refresh every sidebar section in parallel. One IPC round-trip per
 /// section keeps the DM-lock duration small (each is a brief read,
 /// not a stream) and lets the sections fail independently.
-async function refreshSidebar() {
-  await Promise.all([refreshSignals(), refreshLearner(), refreshTurnList()]);
+/// `replyRow`: the bubble row of the reply that just completed, when the
+/// refresh follows a turn; null for every other refresh.
+async function refreshSidebar(replyRow = null) {
+  await Promise.all([refreshSignals(replyRow), refreshLearner(), refreshTurnList()]);
 }
 
-async function refreshSignals() {
+async function refreshSignals(replyRow = null) {
   try {
     const signals = await invoke("get_turn_signals");
     renderSignals(signals);
+    if (replyRow && signals) markServedBy(replyRow, signals.served_by);
   } catch (err) {
     // Sidebar errors are non-critical — log but don't surface.
     console.warn("get_turn_signals failed:", err);
@@ -1172,6 +1178,26 @@ function appendStreamingPrimerBubble() {
   dom.chatScroll.appendChild(row);
   scrollToBottom();
   return bubble;
+}
+
+/// The bubble row of the reply that is streaming, or has just finished
+/// streaming and is not finalised yet. Null when there is none.
+function currentReplyRow() {
+  return state.streamingPrimerEl ? state.streamingPrimerEl.parentElement : null;
+}
+
+/// Mark a reply the secondary (fallback / routed) backend served with a
+/// "via <backend>" pill (issue #352). `backend` is `TurnSignals.served_by`:
+/// null when the main backend served the reply. The row is the one that
+/// just finished streaming, not one found by `data-turn-index`: voice-mode
+/// rows are numbered by the voice loop, not by the session.
+function markServedBy(row, backend) {
+  if (!backend || row.querySelector(".served-by-pill")) return;
+  const pill = document.createElement("span");
+  pill.className = "served-by-pill";
+  pill.textContent = `via ${backend}`;
+  pill.title = "The secondary backend served this reply, not the main one.";
+  row.appendChild(pill);
 }
 
 function finaliseStreamingBubble({ aborted }) {

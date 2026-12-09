@@ -274,6 +274,19 @@ body.sidebar-collapsed {
   border-bottom-left-radius: 0.35rem;
 }
 
+/* Marks a reply the secondary (fallback / routed) backend served
+   (issue #352). Sits beside the bubble, at its bottom edge. */
+.served-by-pill {
+  align-self: flex-end;
+  margin-left: 0.4rem;
+  padding: 0.08rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.72rem;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
 /* Caret shown while the Primer is still streaming. */
 .bubble.is-streaming::after {
   content: "▍";

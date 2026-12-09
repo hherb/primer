@@ -61,6 +61,7 @@ impl EngagementClassifier for LlmEngagementClassifier {
             stop_sequences: vec![],
             routing: None,
             max_retry_attempts: None,
+            secondary_served: None,
         };
         let raw = match self.backend.generate(&prompt, &params).await {
             Ok(r) => r,

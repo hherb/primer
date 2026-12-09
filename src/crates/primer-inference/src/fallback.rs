@@ -10,6 +10,8 @@
 //! - If the primary returns `Err` (pre-stream failure), the secondary is tried.
 //! - The primary gets one pre-stream retry (`GenerationParams::for_failover_leg`);
 //!   only the secondary keeps its full retry budget, so the two don't stack (#312).
+//! - When the secondary serves, its name is recorded in the caller's
+//!   `GenerationParams::secondary_served` slot, if one was passed (#352).
 //!
 //! Startup/construction fallback (primary fails to *build*) is handled one layer
 //! up in `primer-engine::wiring::build_main_backend`, not here.
@@ -69,7 +71,10 @@ impl InferenceBackend for FallbackBackend {
                     error = %e,
                     "primary backend failed pre-stream; falling back to secondary"
                 );
-                self.secondary.generate_stream(prompt, params).await
+                let stream = self.secondary.generate_stream(prompt, params).await?;
+                // Tell a caller who asked that this reply is not the primary's (#352).
+                params.report_secondary_served(self.secondary.name());
+                Ok(stream)
             }
         }
     }
@@ -168,6 +173,38 @@ mod tests {
             }
         }
         Ok(out)
+    }
+
+    /// `(primary, secondary)` behaviours → the name left in the caller's
+    /// `secondary_served` slot (issue #352).
+    async fn served_by(primary: Behavior, secondary: Behavior) -> Option<String> {
+        use primer_core::inference::ServedBySlot;
+        let (primary, _) = MockBackend::new("llamacpp:m", primary);
+        let (secondary, _) = MockBackend::new("cloud", secondary);
+        let fb = FallbackBackend::new(primary, secondary);
+        let slot = ServedBySlot::default();
+        let params = GenerationParams {
+            secondary_served: Some(slot.clone()),
+            ..Default::default()
+        };
+        let _ = fb.generate_stream(&prompt(), &params).await;
+        slot.get()
+    }
+
+    #[tokio::test]
+    async fn the_slot_names_the_secondary_only_when_it_serves() {
+        let ok = || Behavior::Ok("x".into());
+        assert_eq!(served_by(ok(), ok()).await, None, "primary served");
+        assert_eq!(
+            served_by(Behavior::PreStreamErr, ok()).await.as_deref(),
+            Some("cloud"),
+            "failover: the secondary served"
+        );
+        assert_eq!(
+            served_by(Behavior::PreStreamErr, Behavior::PreStreamErr).await,
+            None,
+            "both legs down: nobody served"
+        );
     }
 
     #[tokio::test]
