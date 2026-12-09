@@ -1,7 +1,7 @@
 # Primer — Next Session Brief
 
 **Audience:** future Claude Code session continuing work on this repo.
-**Last updated:** 2026-12-09 (UTC), second session of the day.
+**Last updated:** 2026-12-10 (UTC): the final check of #450, #451 and #452 changed all three (see "Final check" under each PR).
 
 **Open PRs:**
 1. **#450** (`fix/llamacpp-openssl4-442`, against `main`): closes #442 and #446.
@@ -22,44 +22,60 @@ Plus the docs PR (`docs/next-session-2026-12-09b`, from `main`) with this brief.
   - **#442:** a CMake setting in `src/.cargo/config.toml`, not a `llama-cpp-2` bump.
   - **#352 item 4:** the threshold option (count failures in a row), with the threshold at 3 turns.
 - **Issue filed:** #453 (cargo 1.100 warns that `primer-speech` and `ringbuf` are unused on a default `primer-cli` build).
+- **Issues filed by the final check (2026-12-10):**
+  - #455: a voice reply recorded just before a TTS error keeps no turn index.
+  - #456: GUI voice mode starts a new session instead of continuing the open one.
+  - #457: subsystem failures that are still not counted.
+  - #458: the CLI `--speech` loop prints neither the served-by note nor the subsystem warning.
 
 ## What we shipped this session
 
 > SHAs are branch-tip commits as pushed; squash-merge gives new ones on `main`.
 
-### #450 — `3de0f27`: the `llamacpp` feature builds on macOS with Homebrew OpenSSL 4 (closes #442, #446)
+### #450 — `3de0f27` + final check `8beed7b`: the `llamacpp` feature builds on macOS with Homebrew OpenSSL 4 (closes #442, #446)
 - **Bug:** llama.cpp's bundled cpp-httplib (`llama-cpp-sys-2` 0.1.146) does not compile against OpenSSL 4, which current Homebrew installs.
 - **Fix:** a new `src/.cargo/config.toml` sets `CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=ON` in `[env]`. The build script forwards `CMAKE_*` variables to CMake, so cpp-httplib is built without TLS. The Primer never uses llama.cpp's HTTP client.
 - **Who else sees the variable:** the vendored `whisper-cpp-plus-sys` also forwards `CMAKE_*`, but whisper.cpp's CMake files do not mention OpenSSL.
 - **Tried first and dropped:** a bump to `llama-cpp-2` 0.1.161. Its C++ builds against OpenSSL 4, but it renames the model/token API that `llamacpp/engine.rs` calls (`AddBos`, `token_to_piece`, `str_to_token`, `token_bos`, `token_eos`). That path cannot be checked without a GGUF.
 - **Checked:** `cargo clean -p llama-cpp-sys-2`, then the `llamacpp` clippy arm with no extra environment variable passes on this Mac (`openssl@4` 4.1.0). The CI log shows `llama-cpp-sys-2` and `whisper-cpp-plus-sys` both compiled fresh with the setting.
 - **Docs:** the `LlamaCppBackend` bullet in CLAUDE.md.
+- **Final check (`8beed7b`):** the build script skips CMake configure when a `CMakeCache.txt` exists (`always_configure(false)`). A build directory that already hit #442 keeps finding OpenSSL until `cargo clean -p llama-cpp-sys-2` is run once. The config comment and CLAUDE.md now say so.
 
-### #451 — `ea703f3`: voice-mode bubbles carry session turn indices (closes #441)
+### #451 — `ea703f3` + final check `b71986a`: voice-mode bubbles carry session turn indices (closes #441)
 - **Bug:** voice reply bubbles were tagged with the voice loop's reply counter, which starts at 0 for every loop. The sidebar's click-to-scroll hit the wrong bubble, and a text turn typed after voice mode continued from the wrong index.
 - **Fix:**
-  - **`ArcDmResponder`** writes each exchange's true `session.turns` indices into an `ExchangeIndicesSlot` (`ExchangeIndices { child, primer, next }`, from the pure `exchange_indices(base, turns)`). It writes a provisional value before the reply streams, for a reply that is cancelled mid-stream.
+  - **`ArcDmResponder`** writes each exchange's true `session.turns` indices into an `ExchangeIndicesSlot` (`ExchangeIndices { child, primer, next }`, from the pure `exchange_indices(base, turns)`). A drop guard (`ReportOnDrop`) writes the slot when the `respond` future ends or is dropped.
   - **`TauriEventObserver`** sends the slot's values in `primer://voice/response_complete` as `child_turn_index`, `primer_turn_index` (`null` = the session did not record that turn) and `next_turn_index`.
   - **`ui/app.js`:** `retagVoiceExchange` tags the exchange's two rows and resyncs `state.nextTurnIndex`. A streaming reply row carries only `data-voice-turn` until then.
-  - **Quit phrase:** "bye" is shown but is never a session turn, so its bubble gives its index back on the `keyword` exit.
-- **Tests:** 1 pure, 2 responder (a stub session, and an ollama session at a refused port), 1 observer (`tauri::test::mock_app`), and 4 in the new `voice_turn_index_contract.rs`.
+  - **Where no `response_complete` comes,** `resyncTurnIndices` takes the turn count from `list_session_turns` and clears the index of every bubble at or past it. It runs when `start_voice_mode` returns and on every `primer://voice/exit`.
+- **Final check (`b71986a`) fixed three defects in the first version:**
+  - **Voice start:** `start_voice_mode` replaces the session, but the closed session's bubbles kept their indices, so the new voice rows collided with them. The resync at voice start fixes that.
+  - **Voice exit:** only the quit phrase corrected `state.nextTurnIndex`. A TTS error or a cancelled reply also sends no `response_complete`. Every exit now resyncs.
+  - **Cancel after the reply was recorded:** a Stop during the post-reply summary refresh dropped the `respond` future before its final write, so a recorded reply was reported as unrecorded. The drop guard replaces the provisional write.
+- **CI filter:** the `primer-gui` `speech` and `android-native` test steps ran `--lib commands::voice`, which does not match `voice::responder` or `voice::observer`. The filter is now `voice` (77 and 32 tests). 37 of them had never run in CI; they pass.
+- **Tests:** 1 pure, 3 responder (a stub session, an ollama session at a refused port, an exchange dropped after the reply was recorded), 1 observer (`tauri::test::mock_app`), and 7 in the new `voice_turn_index_contract.rs`.
 - **Mutation-checked:** dropping the responder's final write, emitting the loop counters, and the old `app.js` each fail a test.
-- **Also run under node with a fake DOM** for the issue's scenario (three exchanges, one failed, then "bye"): rows end as `C0 P1 C2 P- C3 P4 C-`, next index 5.
+- **Also run under node with a fake DOM** for the issue's scenario (three exchanges, one failed, then "bye"): rows end as `C0 P1 C2 P- C3 P4 C-`, next index 5. The resync was run the same way for voice start, the quit phrase, a TTS error and no session.
 - **Docs:** the voice-mode and fallback bullets in CLAUDE.md.
 
-### #452 — `66f4840` + merge `4051da4`: an analysis subsystem that keeps failing is reported (#352 item 4)
+### #452 — `66f4840` + merge `4051da4` + final check `24edd6d`: an analysis subsystem that keeps failing is reported (#352 item 4)
 - **Bug:** the engagement classifier, concept extractor and comprehension classifier never propagate an error. One pointed at a dead server built fine and then failed every turn with only a `tracing::warn!`.
 - **Fix, bottom up:**
   - **`primer-core`:** a new `subsystem` module with the `Subsystem` enum and `FailureStreak`, and `consts::pedagogy::SUBSYSTEM_FAILURE_NOTICE_STREAK = 3`.
-  - **The three LLM subsystems** record every call's outcome (a backend error and unparseable output both count) and expose `consecutive_failures()`. The trait default is 0, so stubs never report.
+  - **The three LLM subsystems** take a `FailureStreak::call()` guard per call and expose `consecutive_failures()`. The guard records the outcome when it drops: a failure unless `ok` was set. A backend error, unparseable output and a call cut off before it returned all count. The trait default is 0, so stubs never report.
   - **`primer-pedagogy`:** `DialogueManager::failing_subsystems()` names those at or past the threshold (pure `at_failure_streak`).
   - **`primer-engine`:** `subsystem_failure_notice` renders one English, operator-facing line that names each subsystem's CLI flags and Settings section.
   - **GUI:** `TurnSignals.subsystem_notice`; `renderSubsystemNotice` shows or hides the new `#subsystem-notice-banner` on every sidebar refresh.
-  - **CLI:** the REPL prints a `Warning:` when the notice appears or changes, and a `Note:` when it clears (`cli_support::subsystem_notice_line`).
-- **Tests:** 1 in core, 1 per subsystem (a scripted backend), 2 in the dialogue manager, 1 in the engine, 1 GUI session test, 3 in the new `subsystem_notice_contract.rs`, 1 CLI.
-- **Mutation-checked:** nine mutants, each caught.
-- **Smoke run on the real binary:** five questions with the classifier at a refused port print the warning once, after the fourth reply. A healthy run prints none.
-- **Docs:** README (the engagement-classifier bullet), ROADMAP (the fallback line), CLAUDE.md (the fallback bullet).
+  - **CLI:** the REPL prints a `Warning:` when the notice appears or changes, and a `Note:` when it clears (`cli_support::subsystem_notice_line`). It checks once more after the session closes.
+- **Final check (`24edd6d`):**
+  - **A call that is cut off now counts.** The dialogue manager aborts a classifier call still running at its blocking timeout, so in the first version neither record ran: a hung server or a too-slow model never raised the notice. The drop guard fixes that for the classifier. For the extractor and the comprehension classifier a call that never returns is still not counted (#457).
+  - **The CLI check after close** is new: a streak completed by the last exchange was never printed.
+  - **Voice start refreshes the sidebar,** because `start_voice_mode` builds a new session with fresh counters and the old banner stayed up.
+  - **The notice now reads** "No usable results for 3 or more calls in a row from: …" and names a slow model and invalid JSON as causes, not only the server.
+- **Tests:** 2 in core, 1 per subsystem (a scripted backend), 1 pure plus 3 in the dialogue manager (the streak, each subsystem under its own name, a call cut off at its timeout), 1 in the engine, 1 GUI session test, 3 in the new `subsystem_notice_contract.rs`, 1 CLI.
+- **Mutation-checked:** nine mutants, each caught (before the final check; not repeated after it).
+- **Smoke run on the real binary:** five questions with the classifier at a refused port print the warning once, after the fourth reply. Three questions and `quit` print it at exit. A healthy run prints none.
+- **Docs:** README (the engagement-classifier bullet), ROADMAP (the fallback line), CLAUDE.md (the fallback bullet), `docs/devel/06-classifiers-and-learner-model.md` (the soft-fail section and the add-a-classifier recipe).
 - **Stacking:** #451's branch is merged into this one, because both PRs edit the same long CLAUDE.md line. A force-push of a rebase was refused by the permission system, so the stacking is an ordinary merge commit.
 
 ### Checks run
@@ -69,8 +85,11 @@ Plus the docs PR (`docs/next-session-2026-12-09b`, from `main`) with this brief.
   - `cargo test --workspace`: 1580 pass, 0 fail.
   - Clippy on the workspace, `primer-gui` `speech` / `android-native`, and `primer-cli` `speech`. Workspace rustdoc. fmt.
   - With #451 merged in: `primer-gui` tests and clippy on the three builds again (271 / 329 / 283 pass).
+- **Final check, after the fixes:**
+  - **#451:** `primer-gui` default tests (270), `--lib voice` on `speech` (77) and `android-native` (32); clippy on the workspace and both feature builds; `primer-gui` `speech` rustdoc; fmt; `actionlint` on `ci.yml`.
+  - **#452:** `RUSTFLAGS="-D warnings" cargo test --workspace` (1590 pass, 0 fail); workspace clippy and rustdoc; `--lib voice` on both `primer-gui` feature builds; clippy on `primer-gui` `speech` / `android-native` and `primer-cli` `speech`; fmt.
 - **Not run locally:** the Android cross-compile (CI runs it); rustdoc on the non-default arms for #452.
-- **CI at close:** green on all three PRs (see "What's next" item 0).
+- **CI at close:** see "What's next" item 0.
 
 ### Per-session sweep
 - **Inline-test detector:** clean.
@@ -82,14 +101,14 @@ Plus the docs PR (`docs/next-session-2026-12-09b`, from `main`) with this brief.
 - **Acceptance:** CI green on each. After the merges, `gh issue view <N> --json state` shows CLOSED for 441, 442, 446 and 352.
 - **Order:** #452 is stacked on #451. After #451 is squash-merged, GitHub retargets #452 to `main`; check `gh pr view 452 --json mergeable,baseRefName`. If it then conflicts, merge `origin/main` into the branch (a force-push of a rebase may be refused; a merge commit is fine for a squash-merged PR).
 - **Overlaps:** all three edit CLAUDE.md. #450 edits the `LlamaCppBackend` bullet only. #451 and #452 edit the fallback bullet, which the stacking handles.
-- **CI at close:** all 12 checks pass on each of #450, #451 and #452 (`gh pr checks <N>`). #452 is MERGEABLE against `fix/voice-turn-index-441` at `4051da4`.
+- **CI after the final check (2026-12-10):** every check passes on the head commits: 12 on #450 (`8beed7b`), 12 on #451 (`b71986a`), 7 on #452 (`24edd6d`; the CodeQL checks do not run on a PR whose base is not `main`, so they first run on #452 after #451 merges and GitHub retargets it). #452 is MERGEABLE against `fix/voice-turn-index-441`.
 
 ### 1. Sweep + inline-test detector: re-run EVERY session
 Commands are in the resume block.
 
 ### 2. See #451, #452 and #443 in a real webview (owner)
 - **#452 banner:** `cargo run -p primer-gui`, then Settings → Classifier subsystem: untick "match main", backend Ollama, any model; Settings → Inference backend: choose Ollama, set its server URL to `http://127.0.0.1:1`, then switch the backend back to stub (the URL field is hidden for stub, but its value is still saved). Send five messages. A banner naming the engagement classifier should appear after the fourth reply.
-- **#451 indices** (`--features speech`): have three voice exchanges, then click each turn in the sidebar's Session list. Each click should scroll to its own bubble. Say "bye", type a text message, and click its turn: it should scroll to that message.
+- **#451 indices** (`--features speech`): have three voice exchanges, then click each turn in the sidebar's Session list. Each click should scroll to its own bubble. Say "bye", type a text message, and click its turn: it should scroll to that message. Also type two text messages first and then turn voice mode on: the sidebar list should empty (voice mode starts a new session, #456), and after one voice exchange its two turns should scroll to the new bubbles, not to the old text ones.
 - **#443 pill, text mode:** Settings → Inference backend: Ollama with server URL `http://127.0.0.1:1`, Fallback backend `stub`. Each reply bubble should carry a small `via …` pill. In voice mode, the bubble should also stop looking "in progress" when the reply ends.
 - **CLI:** `cargo run --bin primer -- --backend stub --classifier-backend ollama --classifier-model x --ollama-url http://127.0.0.1:1 --embedder-backend none --no-persist` prints one `Warning:` after the fourth reply.
 
@@ -102,6 +121,13 @@ Commands are in the resume block.
 - **Android (#260 checklist):** per-phrase speak + session-held `speaking` flag.
 
 ### 4. Host-completable issues (TDD each)
+- **#457: subsystem failures that are still not counted** (an extractor or comprehension call that never returns; wrong-shape JSON that parses to an empty result; a failed save).
+  - **Decide first:** the first case needs either a cap on the subsystem call or an HTTP request timeout. Both change how long a slow local model may take, so ask the owner. The JSON case is host-completable as it stands.
+  - **Acceptance (JSON case):** `{}` from the extractor and a bare array or an all-dropped list from the comprehension classifier extend the streak; `{"assessments": []}` and two empty lists still end it (the streak tests pin that).
+- **#458: the CLI `--speech` loop prints neither the served-by note nor the subsystem warning.**
+  - **Acceptance:** a mock-driven `speech_loop` test where the responder's dialogue manager reports a secondary-served reply and a failing subsystem, and both lines reach stderr once.
+- **#455: a voice reply recorded just before a TTS error keeps no turn index.** Small, in `ui/app.js`'s exit listener; the issue has the rule to apply.
+- **#456: GUI voice mode starts a new session instead of continuing the open one.** Owner decision between "continue the session" and "clear the chat when voice mode starts"; the issue lists both.
 - **#453: `primer-cli` lists `primer-speech` and `ringbuf` as unconditional dependencies,** and cargo 1.100 warns that they are unused on a default build.
   - **Acceptance:** `cargo check --workspace --all-targets` prints no `unused dependency` warning, and the per-arm `primer-cli` clippy loop in the resume block is still clean. The Android cross-compile (`--no-default-features`) still builds.
 - **Bump `llama-cpp-2` past 0.1.159 and drop the OpenSSL setting** (follow-up to #450; needs a GGUF, so owner-gated to *verify*).
@@ -109,8 +135,7 @@ Commands are in the resume block.
 - **#445: migrate the Android project to AGP 9** (unlocks Gradle ≥ 9.6 and Kotlin Gradle plugin ≥ 2.2). Blocked on Tauri's own Android module dropping the `kotlinOptions` DSL; check before starting.
 
 ### 5. Optional follow-ups to #452 (owner call)
-- **CLI `--speech`:** the voice loop prints neither the subsystem warning nor the served-by note.
-- **A hanging server is not counted** until the request ends. A per-call timeout inside the subsystems would count it sooner.
+- **The CLI `--speech` gap and the uncounted failures are now issues** (#458, #457; item 4).
 - **The threshold is a const** (3). If it needs tuning per deployment, move it into the three settings structs.
 
 ### 6. Optional follow-ups to #443 (owner call)
@@ -152,13 +177,17 @@ Commands are in the resume block.
 - **#450: `llama-cpp-2` stays at 0.1.146.** The bump is a separate, owner-gated task (item 4).
 - **#451: the `primer://voice/response_complete` payload changed shape.** The two index fields are nullable and `next_turn_index` is new. `app.js` is the only reader.
 - **#451: nobody has watched it in a webview or on a device.** The logic ran under node with a fake DOM; the Rust side is tested.
-- **#451: an exit that is neither "End voice mode" nor the quit phrase** (a TTS or mic error) does not retag the last exchange. Its child bubble keeps a provisional index, which is right when the child turn was recorded.
-- **#451: the provisional value assumes the child turn is recorded before any chunk streams.** That holds for `respond_to_streaming` today (step 1 records it). A cancel during step 0 (the wait for background tasks) fires no `response_complete`, so the value is not used then.
+- **#451: after a TTS error, a reply that was already recorded keeps no index** (#455). The numbering of later turns is right, because every exit resyncs from the backend.
+- **#451: voice mode starts a new session** (#456, pre-existing). The old session's bubbles stay on screen without indices, and the Primer has none of that conversation in context.
+- **#451: the resync asks the backend for the turn list on every voice exit,** also when "End voice mode" has just dropped the session. It then gets no session, clears every index, and the picker reset follows.
+- **#451: `ReportOnDrop` holds the dialogue-manager lock for the exchange** (as before) and writes the slot in `drop`. The voice loop reports `response_complete` only after the `respond` future has ended or been dropped, so the observer never reads a value from the exchange before.
 - **#451: the slot is shared by one responder and one observer per voice loop.** A `response_complete` without a preceding `respond` call would resend the previous exchange's indices; the state machine never does that.
-- **#452: the notice lags one turn** and shows after the fourth reply at the earliest.
-- **#452: unparseable output counts as a failure,** so a small model that never produces valid JSON raises the notice too. That is intended (nothing is recorded either way), but the text says "check that each one's server is running", which is not the cause in that case.
+- **#452: the count is read live,** straight after each reply, when that turn's calls are normally still running. So the notice normally shows after the fourth reply; a call that fails within milliseconds can show it after the third.
+- **#452: unparseable output and a call cut off at its timeout count as failures,** so a small model that never produces valid JSON, or one slower than `--classifier-timeout-ms`, raises the notice too. That is intended: it produced nothing usable. The text names those causes.
+- **#452: a slow classifier that used to be silently dropped every turn now shows the notice.** That is new, visible behaviour on a slow device. Raising `--classifier-timeout-ms` clears it.
 - **#452: the notice text is English-only and operator-facing,** like the other notices. For a single subsystem it still says "each one's server".
-- **#452: a hanging server is not counted** until the request ends (item 5).
+- **#452: an extractor or comprehension call that never returns is not counted** (#457). Neither is wrong-shape JSON that parses to an empty result, or a failed save.
+- **#452: the count restarts with every session build** (start, resume, settings restart, voice-mode start).
 - **#452: the comprehension classifier keeps its last streak** while the extractor returns nothing, because it is not called then.
 - **#452: the threshold (3) was chosen without the owner.** It is `consts::pedagogy::SUBSYSTEM_FAILURE_NOTICE_STREAK`.
 - **#452: every `TurnSignals` now carries one more field,** and the three subsystem traits one more defaulted method. Out-of-tree implementations keep working.
@@ -334,8 +363,10 @@ Commands are in the resume block.
 
 ## Patterns to reuse, not reinvent
 
-- **A count instead of a flag for "this keeps failing" (new, #452):** when a component swallows its own errors, give it a streak counter (`primer_core::subsystem::FailureStreak`) and a defaulted trait method, and let the owner compare against a const. Test it with a scripted backend whose replies go error, garbage, good, error and assert the streak after each (1, 2, 0, 1); a test that only fails, or only succeeds, cannot tell "recorded a success" from "never recorded".
-- **Reporting session facts from a responder to an observer (new, #451):** the voice state machine has no session, so the GUI's responder writes what it knows into a shared slot (`ExchangeIndicesSlot`) and the GUI's observer reads it when the loop reports the turn complete. Write a provisional value before the first `await` that can be cancelled; a dropped future never reaches the final write.
+- **A count instead of a flag for "this keeps failing" (new, #452):** when a component swallows its own errors, give it a streak counter (`primer_core::subsystem::FailureStreak`) and a defaulted trait method, and let the owner compare against a const. Test it with a scripted backend whose replies go error, garbage, good, error and assert the streak after each (1, 2, 0, 1); a test that only fails, or only succeeds, cannot tell "recorded a success" from "never recorded". Record the outcome from a drop guard (`FailureStreak::call()`), so a call that is aborted or panics counts as a failure without a line at every exit.
+- **Reporting session facts from a responder to an observer (new, #451):** the voice state machine has no session, so the GUI's responder writes what it knows into a shared slot (`ExchangeIndicesSlot`) and the GUI's observer reads it when the loop reports the turn complete. Write the slot from a drop guard that owns the lock guard (`ReportOnDrop`), not at the end of the future: a cancelled future is dropped and never reaches a final write, and a provisional value written up front is wrong when the cancel comes late.
+- **A test filter that silently selects nothing new (new, final check of #451):** `cargo test --lib commands::voice` does not run `voice::responder::tests`. When a PR adds tests in a feature-gated module, run the CI step's exact command and look for the new test names in its output.
+- **A review agent per concern, in parallel, on detached worktrees (new, final check):** `git worktree add --detach <scratch>/prN origin/<branch>` gives each open PR a read-only checkout, so reviewers for several PRs can run at once while the main checkout stays free for fixes. Tell them not to run cargo. Remove the worktrees afterwards.
 - **Running `app.js` functions under node (new, #451):** slice the functions out by signature (up to `\n}\n`), `eval` them next to a ten-line fake DOM (`Row` with `dataset`, `children`, `appendChild`, `removeAttribute`), and drive the event sequence. It catches index and ordering bugs the `include_str!` contract tests cannot. The script was `dom_check.js` in the session scratchpad; rebuild it from this description.
 - **Stacking without a force-push (new):** `git merge <other-branch>` into the PR branch, resolve, push normally, `gh pr edit <N> --base <other-branch>`. For a conflict in a long single-line CLAUDE.md bullet, take the other branch's line (`git checkout --theirs CLAUDE.md` in a merge) and re-apply this branch's sentence with a script that asserts one match.
 - **Before bumping a `-sys` crate to fix a native build (new, #450):** check `~/.cargo/registry/src/*/` for a newer copy and grep its sources for the failing line first, then build it. A C++ fix can come with a renamed Rust API; if the Rust path cannot be run here, prefer a build setting and leave the bump as its own task.
@@ -424,7 +455,7 @@ Commands are in the resume block.
 
 ```bash
 cd /Users/hherb/src/primer && git status --short && git checkout main && git pull --ff-only && git log --oneline -8 && gh pr list --state open
-# Open at close: #450 (#442, #446), #451 (#441), #452 (#352 item 4, stacked on #451: merge #451 first), docs PR.
+# Open at close: #450 (#442, #446), #451 (#441), #452 (#352 item 4, stacked on #451: merge #451 first), docs PR. All four passed the final check on 2026-12-10.
 # After merge: for n in 441 442 446 352; do gh issue view $n --json state -q .state; done; gh pr view 452 --json mergeable,baseRefName
 S=/private/tmp/primer-scratch; mkdir -p "$S"   # or the session's scratchpad dir
 
@@ -439,7 +470,8 @@ for f in $(find crates -name '*.rs' -not -path '*/vendor/*' -not -name 'tests.rs
 for f in "" speech android-native; do ~/.cargo/bin/cargo test -p primer-gui ${f:+--features} ${f:+$f} --lib -- voice_turn_index_contract subsystem_notice_contract keeps_failing voice::responder voice::observer 2>&1 | grep '^test result'; done
 ~/.cargo/bin/cargo test -p primer-core --lib subsystem
 ~/.cargo/bin/cargo test -p primer-classifier -p primer-extractor -p primer-comprehension --lib streak
-~/.cargo/bin/cargo test -p primer-pedagogy --lib -- at_failure_streak keeps_failing
+~/.cargo/bin/cargo test -p primer-pedagogy --lib -- at_failure_streak keeps_failing reported_by_name cut_off_at_its_timeout
+for f in speech android-native; do ~/.cargo/bin/cargo test -p primer-gui $([ $f = android-native ] && echo --no-default-features) --features $f --lib voice 2>&1 | grep '^test result'; done   # the CI steps: 77 / 32
 ~/.cargo/bin/cargo test -p primer-engine --lib subsystem_failure_notice
 ~/.cargo/bin/cargo test -p primer-cli subsystem_notice_line
 ~/.cargo/bin/cargo check --workspace --all-targets 2>&1 | grep -A2 'unused dependency'   # #453: two warnings until it is fixed
@@ -501,6 +533,7 @@ for spec in "-p primer-speech --features voice-loop,silero,whisper,piper,cpal,su
 ## Reporting back
 
 - **#450:** the optional built-in AI engine (llama.cpp) did not build on an up-to-date Mac, because one of its bundled parts does not work with the newest version of a security library. The Primer does not use that part, so the build now leaves it out. Closes #442 and #446.
-- **#451:** in voice mode, clicking a turn in the sidebar's list jumped to the wrong chat bubble, and typed messages after voice mode were numbered wrongly. Each bubble now carries its real position in the conversation. Closes #441. Nobody has watched it in the running app yet.
-- **#452:** three background helpers record how engaged the child is, which topics came up, and how well they were understood. If one of them could not reach its AI server, it failed silently on every turn. The app now shows a notice, and the command-line program prints a warning, once a helper has failed three turns in a row. Closes #352. Nobody has looked at the notice in the running app yet.
-- **Filed:** #453, two harmless build warnings from the new Rust version.
+- **#451:** in voice mode, clicking a turn in the sidebar's list jumped to the wrong chat bubble, and typed messages after voice mode were numbered wrongly. Each bubble now carries its real position in the conversation. Closes #441. The final check found that turning voice mode on in the middle of a conversation still mixed up the old and new bubbles, and fixed it. Nobody has watched it in the running app yet.
+- **#452:** three background helpers record how engaged the child is, which topics came up, and how well they were understood. If one of them could not reach its AI server, it failed silently on every turn. The app now shows a notice, and the command-line program prints a warning, once a helper has failed three times in a row. Closes #352. The final check found that a helper whose server hangs, or whose model is too slow, was not counted, and fixed that for the engagement helper; the other two are issue #457. Nobody has looked at the notice in the running app yet.
+- **Filed:** #453, two harmless build warnings from the new Rust version. From the final check: #455 and #456 (voice mode), #457 and #458 (the helper notice).
+- **One thing to know:** in the desktop app, turning voice mode on starts a new conversation behind the scenes, although the old messages stay on screen. The Primer does not remember them. That was already so before this session; it is now issue #456 and needs the owner's decision.
