@@ -66,8 +66,8 @@ Every cargo command runs from `src/` (the workspace root) as `~/.cargo/bin/cargo
        - `cargo clippy -p primer-kb-load --features fastembed`
        - `cargo test -p primer-engine --features ollama-embedding,openai-compat-embedding`
        - `cargo clippy -p primer-cli --features speech`
-       - `cargo test -p primer-gui --features speech --lib commands::voice`
-       - `cargo test -p primer-gui --no-default-features --features android-native --lib commands::voice`
+       - `cargo test -p primer-gui --features speech --lib voice`
+       - `cargo test -p primer-gui --no-default-features --features android-native --lib voice`
        - `cargo test -p primer-speech --features voice-loop,android-native --lib android`
        - the rustdoc feature-arm loop (the `cargo doc (non-default feature arms)` step: the same
          `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --document-private-items -p … --features …`

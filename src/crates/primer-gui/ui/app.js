@@ -103,7 +103,9 @@ const state = {
   /// Next zero-based turn index in the session timeline. Grows by 2
   /// per successful exchange (child + primer) and rolls back by 1 on a
   /// mid-stream error (the dropped Primer turn — see CLAUDE.md
-  /// "the partial Primer turn is not recorded into the session"). Used
+  /// "the partial Primer turn is not recorded into the session"). Voice
+  /// mode sets it from the backend: on each `response_complete`, and when
+  /// the loop starts or exits (`resyncTurnIndices`). Used
   /// to tag bubble DOM elements with `data-turn-index` so the Session
   /// sidebar's click-to-scroll can address them in O(1).
   nextTurnIndex: 0,
@@ -513,13 +515,15 @@ function setupTurnCompleteListener() {
     finaliseStreamingBubble({ aborted: false });
     refreshSidebar(replyRow);
   });
-  // A quit phrase ("bye") is shown, but the loop exits before any LLM call,
-  // so it is not a session turn: give back the index its bubble claimed.
-  // The text session lives on after this exit (#441).
-  listen("primer://voice/exit", (event) => {
-    if (event.payload?.reason !== "keyword") return;
-    setTurnIndex(lastChildRow(), null);
-    state.nextTurnIndex -= 1;
+  // The text session lives on after the loop exits by itself, and no
+  // `response_complete` follows a quit phrase ("bye" is shown but is never
+  // a session turn), a TTS error, or a cancelled reply. So the indices
+  // come from the backend here.
+  // shortcut: a reply recorded just before a TTS error keeps no index, so
+  // its sidebar entry scrolls nowhere (issue #455).
+  listen("primer://voice/exit", () => {
+    finaliseStreamingBubble({ aborted: false });
+    resyncTurnIndices();
   });
 }
 
@@ -865,7 +869,8 @@ function renderTurnRow(turn) {
 /// turn index, then briefly outline it so the user can find it. The
 /// bubbles carry `data-turn-index` from append-time (with a roll-back
 /// path on mid-stream error so indices stay aligned with the backend's
-/// session turns); this is a direct DOM query, no per-row
+/// session turns; a voice reply gets its index when it completes); this
+/// is a direct DOM query, no per-row
 /// event-listener bookkeeping needed.
 function scrollChatToTurn(index) {
   const row = dom.chatScroll.querySelector(
@@ -1250,10 +1255,30 @@ function lastChildRow() {
   return rows[rows.length - 1];
 }
 
+/// Realign the bubbles and the sidebar's turn list with the live session
+/// (issue #441). The next index is the session's turn count, and a bubble
+/// at or past it is not one of its turns (a quit phrase, or a row of the
+/// session that voice mode replaced), so nothing may address it.
+async function resyncTurnIndices() {
+  let turns;
+  try {
+    turns = (await invoke("list_session_turns")) ?? [];
+  } catch (err) {
+    console.warn("list_session_turns failed:", err);
+    return;
+  }
+  renderTurnList(turns);
+  state.nextTurnIndex = turns.length;
+  for (const row of dom.chatScroll.querySelectorAll(".bubble-row[data-turn-index]")) {
+    if (Number(row.dataset.turnIndex) >= turns.length) setTurnIndex(row, null);
+  }
+}
+
 /// Give the voice exchange that just completed its true indices in the
 /// backend's `session.turns` (issue #441). `payload` is the
 /// `primer://voice/response_complete` event: a null index means that turn
-/// was not recorded (the reply after an inference error or a cancel). The
+/// was not recorded (the reply after an inference error or a mid-stream
+/// cancel). The
 /// child row is the last one: the next transcript cannot arrive before
 /// this event. `replyRow` is null when the reply was empty.
 function retagVoiceExchange(replyRow, payload) {
@@ -1370,6 +1395,7 @@ window.primerShowError          = showError;
 window.primerShowToast          = showToast;
 window.primerRenderSessionInfo  = renderSessionInfo;
 window.primerReturnToPicker     = onSwitchSession;
+window.primerResyncTurnIndices  = resyncTurnIndices;
 
 // Boot. Invoked last so every module-level `const` (notably `mobileQuery`,
 // used by `setupSidebarToggle`) is initialised before `main()` runs.

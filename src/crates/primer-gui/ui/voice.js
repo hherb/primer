@@ -6,12 +6,13 @@
 //
 // Relies on app.js exposing the following on `window`:
 //   window.primerAppendChildBubble(text)
-//   window.primerAppendPrimerChunk(primerTurnIndex, text)
+//   window.primerAppendPrimerChunk(voiceTurn, text)
 //   window.primerRefreshSidebar()
 //   window.primerShowError(msg)
 //   window.primerShowToast(msg)
 //   window.primerRenderSessionInfo(info)
 //   window.primerReturnToPicker()
+//   window.primerResyncTurnIndices()
 
 (() => {
   const { invoke } = window.__TAURI__.core;
@@ -55,8 +56,11 @@
 
   // start_voice_mode rebuilds the session (and its backend), so its
   // SessionInfo carries a fresh backend notice + served identity (#347).
+  // The bubbles on screen belong to the session it closed: they must not
+  // keep turn indices the new session will hand out again (#441).
   function renderStartedSession(info) {
     if (info && window.primerRenderSessionInfo) window.primerRenderSessionInfo(info);
+    if (window.primerResyncTurnIndices) window.primerResyncTurnIndices();
   }
 
   function setActive(active) {

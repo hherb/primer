@@ -74,10 +74,23 @@ impl ArcDmResponder {
     }
 }
 
-/// Overwrite the slot. A poisoned lock is recovered: the value is `Copy`,
-/// so a panic elsewhere cannot have left it half-written.
-fn store(slot: &ExchangeIndicesSlot, value: ExchangeIndices) {
-    *slot.lock().unwrap_or_else(|e| e.into_inner()) = value;
+/// Holds the dialogue manager for one exchange and reports where the
+/// exchange landed when dropped. On drop, not at the end of `respond`: the
+/// voice loop drops that future on a cancel, which can come after the reply
+/// was recorded (during the post-reply summary refresh).
+struct ReportOnDrop<'a> {
+    dm: tokio::sync::MutexGuard<'a, DialogueManager>,
+    base: usize,
+    slot: ExchangeIndicesSlot,
+}
+
+impl Drop for ReportOnDrop<'_> {
+    fn drop(&mut self) {
+        // A poisoned lock is recovered: the value is `Copy`, so a panic
+        // elsewhere cannot have left it half-written.
+        *self.slot.lock().unwrap_or_else(|e| e.into_inner()) =
+            exchange_indices(self.base, &self.dm.session.turns);
+    }
 }
 
 impl Responder for ArcDmResponder {
@@ -89,28 +102,17 @@ impl Responder for ArcDmResponder {
         let dm_arc = Arc::clone(&self.dm);
         let slot = Arc::clone(&self.indices);
         Box::pin(async move {
-            let mut dm = dm_arc.lock().await;
+            let dm = dm_arc.lock().await;
             let base = dm.session.turns.len();
-            // Provisional, for a reply cancelled mid-stream (this future is
-            // dropped): the child turn is recorded before any chunk streams.
-            store(
-                &slot,
-                ExchangeIndices {
-                    child: Some(base),
-                    primer: None,
-                    next: base + 1,
-                },
-            );
+            let mut exchange = ReportOnDrop { dm, base, slot };
             let mut full = String::new();
-            let result = dm
+            exchange
+                .dm
                 .respond_to_streaming(transcript, |chunk| {
                     full.push_str(chunk);
                     on_chunk(chunk);
                 })
-                .await;
-            // Before the `?`: on an error the child turn stays recorded.
-            store(&slot, exchange_indices(base, &dm.session.turns));
-            result?;
+                .await?;
             Ok(full)
         })
     }
@@ -215,6 +217,35 @@ mod tests {
                 }
             );
         }
+    }
+
+    /// The voice loop drops the `respond` future on a cancel, and that can
+    /// come after the reply was recorded (the summary refresh that follows
+    /// it is an LLM call). The slot must say what the session holds.
+    #[tokio::test]
+    async fn an_exchange_dropped_after_the_reply_was_recorded_still_reports_it() {
+        use Speaker::{Child, Primer};
+        let home = TempDir::new().unwrap();
+        let active = stub_session(&home, "stub").await;
+        let slot = ExchangeIndicesSlot::default();
+        let dm = active.dialogue_manager.lock().await;
+        let base = dm.session.turns.len();
+        let mut exchange = ReportOnDrop {
+            dm,
+            base,
+            slot: Arc::clone(&slot),
+        };
+        exchange.dm.session.turns.extend([Child, Primer].map(turn));
+        drop(exchange);
+
+        assert_eq!(
+            *slot.lock().unwrap(),
+            ExchangeIndices {
+                child: Some(base),
+                primer: Some(base + 1),
+                next: base + 2,
+            }
+        );
     }
 
     #[tokio::test]
