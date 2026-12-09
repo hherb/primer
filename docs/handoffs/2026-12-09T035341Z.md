@@ -68,7 +68,7 @@ Plus the docs PR (`docs/next-session-2026-12-09`, from `main`) with this brief.
   - Clippy feature arms: `primer-inference` `qnn` and `llamacpp` (with the #442 workaround), `primer-gui` `speech` and `android-native`, `primer-cli` `speech`.
   - Rustdoc on the 5 crates with new docs.
 - **Not run locally:** the Android cross-compile (CI runs it).
-- **CI at close:** all 12 checks green on #438, #439 and #440. On #443, 3 checks had passed and 4 were still running after the retarget onto #440's branch; re-check with `gh pr checks 443`.
+- **CI at close:** all checks green on #438, #439, #440 and #443 (#443 re-ran after the retarget onto #440's branch).
 
 ### Per-session sweep
 - **Inline-test detector:** clean.
