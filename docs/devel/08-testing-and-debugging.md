@@ -72,7 +72,7 @@ These are two different tools. Use the right one.
 
 ```
 [intent] Curious -> SocraticQuestion
-[classifier] Engaged conf=0.84 (llm:claude-sonnet-4-6)
+[classifier] Engaged conf=0.84 (llm:cloud:claude-sonnet-4-6)
              — child asked a follow-up about gravity, building on the previous turn
 [extractor] child=["gravity", "weight"] primer=["mass", "force"] (llm:cloud:claude-sonnet-4-6)
 [comprehension] gravity=Aware(0.55) mass=Familiar(0.78) (llm:cloud:claude-sonnet-4-6)
@@ -80,7 +80,7 @@ These are two different tools. Use the right one.
 
 The lines are produced by the CLI directly from `dm.last_intent()`, `dm.last_assessment()`, `dm.last_extraction()`, and `dm.last_comprehension()` in [primer-cli/src/repl.rs](../../src/crates/primer-cli/src/repl.rs). They reflect the engine's view of the just-completed turn. Stdout stays clean — the child still sees only the Primer's response — so you can pipe stdout into a log file and read `--verbose` output live on the terminal.
 
-> **Note on identifier asymmetry:** the classifier emits `llm:{model}`, while the extractor and comprehension emit `llm:{backend}:{model}`. The classifier shipped first and predates the convention; if you grep stderr for an identifier, account for both shapes.
+> **Note on older rows:** all three now emit `llm:{backend}:{model}`. Before issue #316 the engagement classifier emitted `llm:{model}`, so `turn_classifications` rows written by an older build carry that shape; account for both when you query a session DB.
 
 **`RUST_LOG`** is the standard [`tracing-subscriber`](https://docs.rs/tracing-subscriber) env var. The CLI's default filter is `info,ort=warn,whisper_cpp_plus=warn,cpal=warn` — quiet enough for everyday use, but `info`-level events from the engine will print. Override with the usual idioms:
 

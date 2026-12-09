@@ -106,7 +106,7 @@ pub async fn build_classifier(
         (_, None) => {
             match params.classifier_model.as_deref() {
                 // No model override → reuse the main backend via Arc::clone.
-                // The classifier identifier becomes "llm:<main-model>".
+                // The classifier identifier becomes "llm:<main-name>:<main-model>".
                 None => Ok(Arc::new(LlmEngagementClassifier::new(
                     Arc::clone(&main_backend),
                     main_model.to_string(),

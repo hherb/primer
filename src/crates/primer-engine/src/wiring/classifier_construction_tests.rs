@@ -65,7 +65,7 @@ async fn explicit_stub_override_wins_over_any_main() {
 }
 
 /// No classifier flags on a non-stub main → LlmEngagementClassifier wrapping
-/// Arc::clone of main (identifier is "llm:<main-model>").
+/// Arc::clone of main (identifier is "llm:<main-backend-name>:<main-model>").
 #[tokio::test]
 async fn non_stub_main_no_flags_gives_llm_with_main_model() {
     // We simulate a non-stub main by using "stub" type but treating it as
@@ -87,7 +87,7 @@ async fn non_stub_main_no_flags_gives_llm_with_main_model() {
     )
     .await
     .unwrap();
-    assert_eq!(c.identifier(), "llm:claude-sonnet-4-6");
+    assert_eq!(c.identifier(), "llm:stub:claude-sonnet-4-6");
 }
 
 /// `--classifier-backend ollama` without `--classifier-model` is an error.
@@ -144,7 +144,7 @@ async fn classifier_model_override_on_non_stub_main_constructs_fresh_backend() {
     .unwrap();
     // A fresh OllamaBackend is constructed with "override-model"; the
     // classifier identifier must reflect the override, not the main model.
-    assert_eq!(c.identifier(), "llm:override-model");
+    assert_eq!(c.identifier(), "llm:ollama:override-model");
 }
 
 /// An unknown `--classifier-backend` value must return an error (the
@@ -197,9 +197,10 @@ impl InferenceBackend for CannedAssessmentBackend {
 
 /// No `--classifier-*` override on a non-stub served kind: the classifier
 /// must reuse the main backend via `Arc::clone` (that is how it inherits a
-/// `FallbackBackend` / `RouterBackend`). The id (`llm:<model>`) carries no
-/// backend name, so only a real `classify` call can tell a clone from a
-/// fresh `build_backend("openai-compat", …)`, which would get no canned reply.
+/// `FallbackBackend` / `RouterBackend`). A real `classify` call tells a clone
+/// from a fresh `build_backend("openai-compat", …)`, which would get no
+/// canned reply; this predates the backend name in the id (#316) and is kept
+/// as the behavioural pin.
 #[tokio::test]
 async fn classifier_without_override_classifies_through_main_backend() {
     use primer_core::classifier::EngagementContext;

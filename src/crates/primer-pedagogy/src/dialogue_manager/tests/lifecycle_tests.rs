@@ -283,6 +283,118 @@ async fn resume_session_refreshes_when_existing_summary_is_stale() {
     assert_eq!(backend.summary_call_count(), 1);
     assert_eq!(dm.session.summary_through_turn_index, 10);
 }
+/// A classifier whose id format changed keeps its history: rows stored under
+/// the legacy id are read too, older than the rows under the current id
+/// (issue #316).
+#[tokio::test]
+async fn resume_session_rehydrates_rows_stored_under_the_legacy_identifier() {
+    use primer_classifier::{EngagementClassifier, StubEngagementClassifier};
+    use primer_core::classifier::{EngagementAssessment, EngagementContext};
+    use primer_core::storage::SessionStore;
+    use primer_storage::SqliteSessionStore;
+
+    const CURRENT_ID: &str = "llm:stub:m";
+    const LEGACY_ID: &str = "llm:m";
+
+    struct Renamed(StubEngagementClassifier);
+    #[async_trait::async_trait]
+    impl EngagementClassifier for Renamed {
+        fn identifier(&self) -> &str {
+            CURRENT_ID
+        }
+        fn legacy_identifier(&self) -> Option<&str> {
+            Some(LEGACY_ID)
+        }
+        async fn classify(
+            &self,
+            ctx: EngagementContext<'_>,
+        ) -> primer_core::error::Result<EngagementAssessment> {
+            self.0.classify(ctx).await
+        }
+    }
+
+    let storage: Arc<dyn SessionStore> = Arc::new(
+        SqliteSessionStore::open_for_locale(
+            std::path::Path::new(":memory:"),
+            primer_core::i18n::Locale::default(),
+        )
+        .unwrap(),
+    );
+
+    // Three child turns: the first two classified before the id change, the
+    // third after it. A fourth row under an unrelated id must stay out.
+    let learner = test_learner();
+    let mut session = Session::new(learner.profile.id);
+    for _ in 0..3 {
+        session.add_turn(Turn {
+            speaker: Speaker::Child,
+            text: "x".into(),
+            timestamp: Utc::now(),
+            intent: None,
+            concepts: vec![],
+        });
+    }
+    storage.save_session(&session).await.unwrap();
+    for (turn_index, state, id) in [
+        (0, EngagementState::FrustratedTrying, LEGACY_ID),
+        (1, EngagementState::Disengaging, LEGACY_ID),
+        (2, EngagementState::Engaged, CURRENT_ID),
+        (2, EngagementState::FrustratedStuck, "llm:other-model"),
+    ] {
+        let assessment = EngagementAssessment {
+            state,
+            confidence: 0.9,
+            reasoning: None,
+        };
+        storage
+            .save_classification(session.id, turn_index, &assessment, id)
+            .await
+            .unwrap();
+    }
+
+    let backend = std::sync::Arc::new(ScriptedBackend::new(vec![Ok(chunk("", true))]));
+    let knowledge = std::sync::Arc::new(EmptyKnowledge);
+    let mut dm = DialogueManager::new(
+        learner,
+        backend.clone(),
+        knowledge.clone(),
+        DialogueManagerStores {
+            session: Some(Arc::clone(&storage) as Arc<dyn SessionStore>),
+            learner: None,
+        },
+        DialogueManagerSubsystems {
+            classifier: Arc::new(Renamed(StubEngagementClassifier::new())),
+            classifier_settings: ClassifierSettings::default(),
+            extractor: stub_extractor(),
+            extractor_settings: ExtractorSettings::default(),
+            comprehension: stub_comprehension(),
+            comprehension_settings: primer_comprehension::ComprehensionSettings::default(),
+            vocab_settings: crate::VocabSettings::default(),
+            embedder: None,
+        },
+        PedagogyConfig::default(),
+    );
+    let loaded = storage.load_session(session.id).await.unwrap().unwrap();
+    dm.resume_session(loaded).await.unwrap();
+
+    let states: Vec<EngagementState> = dm
+        .learner
+        .recent_assessments
+        .iter()
+        .map(|a| a.state)
+        .collect();
+    assert_eq!(
+        states,
+        [
+            EngagementState::FrustratedTrying,
+            EngagementState::Disengaging,
+            EngagementState::Engaged,
+        ],
+        "legacy rows come first (oldest), then the current id's rows"
+    );
+    assert_eq!(dm.learner.current_engagement, EngagementState::Engaged);
+}
+
 #[tokio::test]
 async fn resume_session_rehydrates_recent_assessments() {
     use primer_classifier::{EngagementClassifier, StubEngagementClassifier};
