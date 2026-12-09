@@ -1,0 +1,12 @@
+# Cargo settings for every build run from `src/`.
+
+[env]
+# llama.cpp's bundled cpp-httplib (llama-cpp-sys-2 0.1.146) does not compile
+# against OpenSSL 4, which current Homebrew installs (issue #442). The
+# Primer never uses llama.cpp's HTTP client (it loads a local GGUF
+# in-process), so keep CMake from finding OpenSSL at all. Only build scripts
+# that forward `CMAKE_*` variables see this: llama-cpp-sys-2, and
+# whisper-cpp-plus-sys, whose CMake does not look for OpenSSL. Drop it once
+# llama-cpp-2 is bumped to a release with a newer cpp-httplib (0.1.159+ has
+# one, but changes the Rust API `llamacpp/engine.rs` uses).
+CMAKE_DISABLE_FIND_PACKAGE_OpenSSL = "ON"
