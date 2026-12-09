@@ -59,6 +59,23 @@ Plus the docs PR #444 (`docs/next-session-2026-12-09`, from `main`) with this br
 - **Smoke run on the real binary:** three fallback turns print the note exactly once; a plain run prints none.
 - **Not done:** see the risks below. #352 item 4 is untouched.
 
+### Final-check follow-ups (pushed to each PR after review)
+- **#438 — `3204e3b`:**
+  - A confusion opener now wins over a factual suffix. "मुझे नहीं पता कि यह क्या है" ("I don't know what this is") gets scaffolding again, as on `main`.
+  - The trim also drops `॥`, `…` and `？`.
+  - The anusvara spelling `कहां` is listed next to `कहाँ`.
+  - The loader rejects a `factual_suffixes` entry that has no leading space.
+  - A stale 40/68 count in `docs/devel/08-testing-and-debugging.md` is corrected.
+  - 222 `primer-pedagogy` tests pass. The `prompt_builder` counts stay 41/72.
+- **#440 — `ad8512d`:**
+  - A cap test: the legacy fill keeps only the newest rows that fit the window, and is skipped once the window is full. Mutation-checked.
+  - Doc fixes: cloud ids read `llm:cloud-anthropic:<model>`, and a stale resume comment is updated.
+- **#443 — `660f67e`:**
+  - #440's branch is merged in.
+  - When every tier truncates and the recorded text is an earlier attempt's partial, the mark now follows that attempt. TDD; the new test also pins the per-attempt clear.
+  - Doc and comment fixes, in `last_secondary_served`, README and `app.js`.
+- **#439:** no findings.
+
 ### Checks run
 - **#438:** `cargo test -p primer-pedagogy`; clippy, rustdoc, fmt.
 - **#440:** tests on `primer-classifier`, `primer-pedagogy`, `primer-engine`, `primer-gui`.
@@ -146,8 +163,9 @@ Commands are in the resume block.
 
 ### This session (#438, #439, #440, #443)
 - **#438: the suffix list has not been reviewed by a native speaker.** The Hindi pack is still `preview`; the `REVIEW` comment in `hi.toml` says so.
-- **#438: a statement that ends in a listed phrase gets `DirectAnswer`** ("मुझे पता है कि सूरज क्या है", "I know what the sun is"). It then skips `ProbeReasoning`. Rare.
-- **#438: only whitespace, ASCII punctuation and the danda are trimmed.** A trailing emoji or a full-width `？` defeats the match, and the question takes the normal Socratic route.
+- **#438: a statement that ends in a listed phrase gets `DirectAnswer`** ("मुझे पता है कि सूरज क्या है", "I know what the sun is"). It then skips `ProbeReasoning`. Rare. A sentence that opens with a confusion opener is the exception (final-check fix).
+- **#438: only whitespace, ASCII punctuation, `।`, `॥`, `…` and `？` are trimmed.** A trailing emoji defeats the match, and the question takes the normal Socratic route.
+- **#443: text the secondary streamed but that was not recorded gets no pill:** a cut-off attempt before a retry, or a reply that broke mid-stream. The README now says so.
 - **#439: nothing but the lock file changed.**
 - **#440: legacy-id rows are treated as older than every current-id row.** That is true for a session that moved from an old build to a new one. It is wrong only if an old binary writes to the same session afterwards (there is a `shortcut:` comment in `load_assessment_history`).
 - **#440: the id is longer** wherever it is shown (the CLI's `Engagement classifier:` line, the GUI sidebar).
