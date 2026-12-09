@@ -288,6 +288,41 @@ async fn resume_session_refreshes_when_existing_summary_is_stale() {
 /// (issue #316).
 #[tokio::test]
 async fn resume_session_rehydrates_rows_stored_under_the_legacy_identifier() {
+    let (states, current) =
+        resume_with_legacy_rows(ClassifierSettings::default().history_depth).await;
+    assert_eq!(
+        states,
+        [
+            EngagementState::FrustratedTrying,
+            EngagementState::Disengaging,
+            EngagementState::Engaged,
+        ],
+        "legacy rows come first (oldest), then the current id's rows"
+    );
+    assert_eq!(current, EngagementState::Engaged);
+}
+
+/// The legacy read only fills what the current id's rows leave of the
+/// window, keeping the newest legacy rows (issue #316).
+#[tokio::test]
+async fn resume_session_legacy_fill_is_capped_at_history_depth() {
+    let (states, _) = resume_with_legacy_rows(2).await;
+    assert_eq!(
+        states,
+        [EngagementState::Disengaging, EngagementState::Engaged]
+    );
+    let (states, _) = resume_with_legacy_rows(1).await;
+    assert_eq!(
+        states,
+        [EngagementState::Engaged],
+        "a full window skips the legacy read"
+    );
+}
+
+/// Stores two legacy-id rows, one current-id row and one unrelated row, then
+/// resumes with `history_depth` and returns the rehydrated states and the
+/// resumed engagement.
+async fn resume_with_legacy_rows(history_depth: usize) -> (Vec<EngagementState>, EngagementState) {
     use primer_classifier::{EngagementClassifier, StubEngagementClassifier};
     use primer_core::classifier::{EngagementAssessment, EngagementContext};
     use primer_core::storage::SessionStore;
@@ -364,7 +399,10 @@ async fn resume_session_rehydrates_rows_stored_under_the_legacy_identifier() {
         },
         DialogueManagerSubsystems {
             classifier: Arc::new(Renamed(StubEngagementClassifier::new())),
-            classifier_settings: ClassifierSettings::default(),
+            classifier_settings: ClassifierSettings {
+                history_depth,
+                ..ClassifierSettings::default()
+            },
             extractor: stub_extractor(),
             extractor_settings: ExtractorSettings::default(),
             comprehension: stub_comprehension(),
@@ -377,22 +415,13 @@ async fn resume_session_rehydrates_rows_stored_under_the_legacy_identifier() {
     let loaded = storage.load_session(session.id).await.unwrap().unwrap();
     dm.resume_session(loaded).await.unwrap();
 
-    let states: Vec<EngagementState> = dm
+    let states = dm
         .learner
         .recent_assessments
         .iter()
         .map(|a| a.state)
         .collect();
-    assert_eq!(
-        states,
-        [
-            EngagementState::FrustratedTrying,
-            EngagementState::Disengaging,
-            EngagementState::Engaged,
-        ],
-        "legacy rows come first (oldest), then the current id's rows"
-    );
-    assert_eq!(dm.learner.current_engagement, EngagementState::Engaged);
+    (states, dm.learner.current_engagement)
 }
 
 #[tokio::test]
