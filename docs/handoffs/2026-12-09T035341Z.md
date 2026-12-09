@@ -9,7 +9,7 @@
 3. **#440** (`fix/classifier-id-format-316`, against `main`): closes #316.
 4. **#443** (`feat/served-by-signal-352`, **stacked on #440**): #352 item 1. The issue stays open for item 4. Merge #440 first; GitHub then retargets #443 to `main`.
 
-Plus the docs PR (`docs/next-session-2026-12-09`, from `main`) with this brief.
+Plus the docs PR #444 (`docs/next-session-2026-12-09`, from `main`) with this brief.
 
 **Since the last brief:**
 - **#434, #435, #436 and the docs PR #437 are merged** (`main` at `280299e`). #406 is CLOSED.
