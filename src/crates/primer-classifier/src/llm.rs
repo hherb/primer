@@ -59,6 +59,7 @@ impl EngagementClassifier for LlmEngagementClassifier {
     }
 
     async fn classify(&self, ctx: EngagementContext<'_>) -> Result<EngagementAssessment> {
+        let mut call = self.failures.call();
         let prompt = build_classification_prompt(&ctx);
         let params = primer_core::inference::GenerationParams {
             max_tokens: self.settings.generation_max_tokens,
@@ -73,7 +74,6 @@ impl EngagementClassifier for LlmEngagementClassifier {
             Ok(r) => r,
             Err(e) => {
                 warn!(classifier = %self.identifier, error = ?e, "classifier backend call failed");
-                self.failures.record(false);
                 return Ok(EngagementAssessment::unknown_low_confidence(format!(
                     "backend error: {e}"
                 )));
@@ -84,7 +84,7 @@ impl EngagementClassifier for LlmEngagementClassifier {
         let truncated = truncate_to_chars(&raw, self.settings.max_output_chars);
 
         let parsed = parse_classification_output(truncated);
-        self.failures.record(parsed.is_ok());
+        call.ok = parsed.is_ok();
         match parsed {
             Ok(a) => Ok(a),
             Err(reason) => {

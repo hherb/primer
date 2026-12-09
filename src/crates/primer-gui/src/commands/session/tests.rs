@@ -672,14 +672,16 @@ async fn read_signals_reports_a_subsystem_that_keeps_failing() {
     let active = build_active_session(home.path(), &cfg).await.unwrap();
     let dm_arc = Arc::clone(&active.dialogue_manager);
 
-    // A turn's classifier call is counted when the next turn starts, so the
-    // streak reaches the threshold one turn later.
+    // A call counts when it ends. The next turn waits for it (or cuts it
+    // off, which counts too), so after turn STREAK + 1 at least STREAK
+    // calls have failed. Right after turn STREAK the last call may or may
+    // not have ended (it is retrying), so that turn asserts nothing.
     for turn in 1..=SUBSYSTEM_FAILURE_NOTICE_STREAK + 1 {
         run_turn(&dm_arc, "hello", |_, _| {}).await.unwrap();
         let notice = read_signals(&*dm_arc.lock().await).subsystem_notice;
-        if turn <= SUBSYSTEM_FAILURE_NOTICE_STREAK {
+        if turn < SUBSYSTEM_FAILURE_NOTICE_STREAK {
             assert_eq!(notice, None, "after turn {turn}");
-        } else {
+        } else if turn > SUBSYSTEM_FAILURE_NOTICE_STREAK {
             let notice = notice.expect("the classifier has failed every turn");
             assert!(notice.contains("engagement classifier"), "{notice}");
             assert!(!notice.contains("extractor"), "{notice}");

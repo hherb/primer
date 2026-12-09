@@ -3,9 +3,9 @@
 //!
 //! [`crate::types::TurnSignals::subsystem_notice`] carries the line while
 //! the engagement classifier, concept extractor or comprehension classifier
-//! has failed several turns in a row. The frontend must show it after each
+//! has failed several calls in a row. The frontend must show it after each
 //! sidebar refresh, hide it again once the subsystems recover, and clear it
-//! when the session goes away.
+//! when the session goes away or voice mode replaces it.
 //!
 //! There is no JS test runner in this crate, so, like
 //! [`crate::served_by_contract`], the guard `include_str!`s the UI assets
@@ -15,6 +15,7 @@
 mod tests {
     const APP_JS: &str = include_str!("../ui/app.js");
     const INDEX_HTML: &str = include_str!("../ui/index.html");
+    const VOICE_JS: &str = include_str!("../ui/voice.js");
 
     /// The body of `function <name>(` in `js`, up to its closing `\n}\n`.
     fn fn_body<'a>(js: &'a str, signature: &str) -> &'a str {
@@ -37,9 +38,11 @@ mod tests {
 
     #[test]
     fn every_signals_refresh_shows_or_hides_the_notice() {
+        // Before the cards: a throw while rendering them must not leave
+        // the banner in its old state.
         assert!(
             fn_body(APP_JS, "async function refreshSignals(")
-                .contains("renderSubsystemNotice(signals);")
+                .contains("renderSubsystemNotice(signals);\n    renderSignals(signals);")
         );
         let render = fn_body(APP_JS, "function renderSubsystemNotice(");
         assert!(render.contains("const notice = signals?.subsystem_notice;"));
@@ -59,5 +62,9 @@ mod tests {
                 "{signature} must hide the banner"
             );
         }
+        // `start_voice_mode` builds a new session with fresh counters.
+        assert!(
+            VOICE_JS.contains("if (window.primerRefreshSidebar) window.primerRefreshSidebar();")
+        );
     }
 }

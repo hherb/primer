@@ -6,9 +6,12 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::Utc;
+use primer_classifier::LlmEngagementClassifier;
 use primer_core::config::PedagogyConfig;
+use primer_core::consts::pedagogy::SUBSYSTEM_FAILURE_NOTICE_STREAK;
 use primer_core::error::{PrimerError, Result};
 use primer_core::learner::EngagementState;
+use primer_core::subsystem::Subsystem;
 use primer_extractor::ExtractorSettings;
 
 use super::super::test_support::*;
@@ -779,43 +782,58 @@ async fn post_response_chain_skips_comprehension_on_empty_extraction() {
 /// Issue #352 item 4: a subsystem whose backend is down soft-fails on every
 /// turn. The manager reports it once the streak reaches the threshold, and
 /// not before, so a single transient failure stays log-only.
-#[tokio::test]
-async fn a_subsystem_that_keeps_failing_is_reported_once_the_streak_is_reached() {
-    use primer_classifier::LlmEngagementClassifier;
-    use primer_core::consts::pedagogy::SUBSYSTEM_FAILURE_NOTICE_STREAK;
-    use primer_core::inference::{GenerationParams, InferenceBackend, Prompt, TokenStream};
-    use primer_core::subsystem::Subsystem;
+/// A server that refuses every request.
+struct DownBackend;
 
-    /// A server that refuses every request.
-    struct DownBackend;
-
-    #[async_trait]
-    impl InferenceBackend for DownBackend {
-        fn name(&self) -> &str {
-            "down-test"
-        }
-        async fn is_available(&self) -> bool {
-            false
-        }
-        async fn generate_stream(&self, _: &Prompt, _: &GenerationParams) -> Result<TokenStream> {
-            Err(PrimerError::Inference("connection refused".into()))
-        }
+#[async_trait]
+impl primer_core::inference::InferenceBackend for DownBackend {
+    fn name(&self) -> &str {
+        "down-test"
     }
+    async fn is_available(&self) -> bool {
+        false
+    }
+    async fn generate_stream(
+        &self,
+        _: &primer_core::inference::Prompt,
+        _: &primer_core::inference::GenerationParams,
+    ) -> Result<primer_core::inference::TokenStream> {
+        Err(PrimerError::Inference("connection refused".into()))
+    }
+}
 
-    let mut subsystems = default_subsystems();
-    subsystems.classifier = Arc::new(LlmEngagementClassifier::new(
-        Arc::new(DownBackend),
-        "m".into(),
-        subsystems.classifier_settings.clone(),
-    ));
-    let mut dm = DialogueManager::new(
+fn dm_with(subsystems: DialogueManagerSubsystems) -> DialogueManager {
+    DialogueManager::new(
         test_learner(),
         Arc::new(RepeatingBackend),
         Arc::new(EmptyKnowledge),
         DialogueManagerStores::default(),
         subsystems,
         PedagogyConfig::default(),
-    );
+    )
+}
+
+/// The subsystems reported after `SUBSYSTEM_FAILURE_NOTICE_STREAK` turns.
+async fn failing_after_the_streak(subsystems: DialogueManagerSubsystems) -> Vec<Subsystem> {
+    let mut dm = dm_with(subsystems);
+    for _ in 0..SUBSYSTEM_FAILURE_NOTICE_STREAK {
+        dm.respond_to_streaming("why?", |_| {}).await.unwrap();
+        dm.await_pending_background().await;
+    }
+    // Let an aborted task be dropped before its count is read.
+    tokio::task::yield_now().await;
+    dm.failing_subsystems()
+}
+
+#[tokio::test]
+async fn a_subsystem_that_keeps_failing_is_reported_once_the_streak_is_reached() {
+    let mut subsystems = default_subsystems();
+    subsystems.classifier = Arc::new(LlmEngagementClassifier::new(
+        Arc::new(DownBackend),
+        "m".into(),
+        subsystems.classifier_settings.clone(),
+    ));
+    let mut dm = dm_with(subsystems);
 
     for turn in 1..=SUBSYSTEM_FAILURE_NOTICE_STREAK {
         dm.respond_to_streaming("why?", |_| {}).await.unwrap();
@@ -829,4 +847,78 @@ async fn a_subsystem_that_keeps_failing_is_reported_once_the_streak_is_reached()
         };
         assert_eq!(dm.failing_subsystems(), expected, "after turn {turn}");
     }
+}
+
+/// Each count must reach the notice under its own subsystem's name: the
+/// name is what sends the operator to a Settings section.
+#[tokio::test]
+async fn a_failing_extractor_or_comprehension_classifier_is_reported_by_name() {
+    use primer_comprehension::LlmComprehensionClassifier;
+    use primer_core::extractor::ConceptExtraction;
+    use primer_extractor::{LlmConceptExtractor, StubConceptExtractor};
+
+    let mut subsystems = default_subsystems();
+    subsystems.extractor = Arc::new(LlmConceptExtractor::new(
+        Arc::new(DownBackend),
+        "m".into(),
+        subsystems.extractor_settings.clone(),
+    ));
+    assert_eq!(
+        failing_after_the_streak(subsystems).await,
+        vec![Subsystem::ConceptExtractor]
+    );
+
+    // The comprehension classifier only runs when concepts were extracted.
+    let mut subsystems = subsystems_with_extractor(Arc::new(StubConceptExtractor::with_response(
+        ConceptExtraction {
+            child_concepts: vec!["gravity".into()],
+            primer_concepts: vec![],
+        },
+    )));
+    subsystems.comprehension = Arc::new(LlmComprehensionClassifier::new(
+        Arc::new(DownBackend),
+        "m".into(),
+        subsystems.comprehension_settings.clone(),
+    ));
+    assert_eq!(
+        failing_after_the_streak(subsystems).await,
+        vec![Subsystem::ComprehensionClassifier]
+    );
+}
+
+/// A classifier call still running at its blocking timeout is aborted, so
+/// it never returns. It produced nothing, and must count as a failure: a
+/// server that hangs, or a model slower than the timeout, is the case the
+/// notice matters most for.
+#[tokio::test]
+async fn a_classifier_call_cut_off_at_its_timeout_counts_as_a_failure() {
+    use primer_core::inference::{GenerationParams, InferenceBackend, Prompt, TokenStream};
+
+    /// A server that accepts the request and never answers.
+    struct HangingBackend;
+
+    #[async_trait]
+    impl InferenceBackend for HangingBackend {
+        fn name(&self) -> &str {
+            "hanging-test"
+        }
+        async fn is_available(&self) -> bool {
+            true
+        }
+        async fn generate_stream(&self, _: &Prompt, _: &GenerationParams) -> Result<TokenStream> {
+            std::future::pending().await
+        }
+    }
+
+    let mut subsystems = default_subsystems();
+    subsystems.classifier_settings.blocking_timeout = std::time::Duration::from_millis(20);
+    subsystems.classifier = Arc::new(LlmEngagementClassifier::new(
+        Arc::new(HangingBackend),
+        "m".into(),
+        subsystems.classifier_settings.clone(),
+    ));
+    assert_eq!(
+        failing_after_the_streak(subsystems).await,
+        vec![Subsystem::EngagementClassifier]
+    );
 }

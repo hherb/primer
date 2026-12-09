@@ -59,6 +59,7 @@ impl ConceptExtractor for LlmConceptExtractor {
     }
 
     async fn extract(&self, ctx: ExtractionContext<'_>) -> Result<ConceptExtraction> {
+        let mut call = self.failures.call();
         let prompt = build_extraction_prompt(&ctx);
         let params = primer_core::inference::GenerationParams {
             max_tokens: self.settings.generation_max_tokens,
@@ -73,14 +74,13 @@ impl ConceptExtractor for LlmConceptExtractor {
             Ok(r) => r,
             Err(e) => {
                 warn!(extractor = %self.identifier, error = ?e, "extractor backend call failed");
-                self.failures.record(false);
                 return Ok(ConceptExtraction::empty());
             }
         };
 
         let truncated = truncate_to_chars(&raw, self.settings.max_output_chars);
         let parsed = parse_extraction_output(truncated, self.settings.per_concept_chars);
-        self.failures.record(parsed.is_ok());
+        call.ok = parsed.is_ok();
         match parsed {
             Ok(mut e) => {
                 truncate_concept_lists(&mut e, self.settings.max_concepts_per_speaker);

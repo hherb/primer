@@ -156,9 +156,12 @@ pub struct TurnSignals {
     pub served_by: Option<String>,
 
     /// The line to show while analysis subsystems keep failing, for example
-    /// a classifier override that points at a dead server; `None` while all
-    /// three are healthy (issue #352 item 4). Lagged, like the cards: a
-    /// turn's failures are counted by the time the next turn starts.
+    /// a classifier override that points at a dead server; `None` until one
+    /// reaches the streak (issue #352 item 4). Pre-rendered English,
+    /// operator-facing (`primer_engine::subsystem_failure_notice`). Read
+    /// live from the subsystems' counters; normally one turn behind,
+    /// because the sidebar refreshes right after the reply, while that
+    /// turn's calls are still running.
     pub subsystem_notice: Option<String>,
 }
 

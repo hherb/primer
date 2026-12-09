@@ -290,7 +290,7 @@ fn days_until_due(c: &primer_core::learner::ConceptState, now: chrono::DateTime<
     (due_at - now).num_days()
 }
 
-/// Pure-ish read of the DM's `last_*` accessors. Split out from
+/// Pure-ish read of the DM's per-turn accessors. Split out from
 /// `get_turn_signals` so step 6's learner snapshot can reuse the same
 /// pattern (one DM lock per sidebar refresh) without duplicating the
 /// shape mapping. No `.await` — caller must already hold the DM lock.

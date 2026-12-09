@@ -65,6 +65,15 @@ pub(crate) async fn run_repl(
         {
             dm.close_session().await;
             println!("\nPrimer: That was a good conversation. Until next time.\n");
+            // The close waited for the last turn's calls: say so if they
+            // completed a failure streak.
+            let now = primer_engine::subsystem_failure_notice(&dm.failing_subsystems());
+            if let Some(line) = crate::cli_support::subsystem_notice_line(
+                subsystem_notice.as_deref(),
+                now.as_deref(),
+            ) {
+                eprintln!("{line}\n");
+            }
             break;
         }
 

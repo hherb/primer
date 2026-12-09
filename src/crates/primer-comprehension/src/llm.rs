@@ -62,6 +62,7 @@ impl ComprehensionClassifier for LlmComprehensionClassifier {
             return Ok(ComprehensionResult::empty());
         }
 
+        let mut call = self.failures.call();
         let prompt = build_classification_prompt(&ctx);
         let params = primer_core::inference::GenerationParams {
             max_tokens: self.settings.generation_max_tokens,
@@ -76,7 +77,6 @@ impl ComprehensionClassifier for LlmComprehensionClassifier {
             Ok(r) => r,
             Err(e) => {
                 warn!(classifier = %self.identifier, error = ?e, "comprehension backend call failed");
-                self.failures.record(false);
                 return Ok(ComprehensionResult::empty());
             }
         };
@@ -88,7 +88,7 @@ impl ComprehensionClassifier for LlmComprehensionClassifier {
             self.settings.evidence_max_chars,
             self.settings.confidence_threshold,
         );
-        self.failures.record(parsed.is_ok());
+        call.ok = parsed.is_ok();
         match parsed {
             Ok(r) => Ok(r),
             Err(reason) => {

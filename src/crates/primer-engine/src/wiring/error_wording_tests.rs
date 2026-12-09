@@ -231,9 +231,17 @@ fn subsystem_failure_notice_names_flags_and_settings_for_each_failing_subsystem(
     assert_eq!(subsystem_failure_notice(&[]), None);
 
     let one = subsystem_failure_notice(&[Subsystem::ConceptExtractor]).unwrap();
-    assert!(one.contains("the concept extractor"), "{one}");
-    assert!(one.contains("`--extractor-backend` / `--extractor-model`"));
-    assert!(one.contains("Settings → Extractor subsystem"));
+    assert!(
+        one.starts_with("No usable results for 3 or more calls in a row from: the concept"),
+        "{one}"
+    );
+    // A slow model and broken JSON count too, not only a dead server.
+    assert!(one.contains("answers in time with valid JSON"), "{one}");
+    assert!(
+        one.contains("`--extractor-backend` / `--extractor-model`"),
+        "{one}"
+    );
+    assert!(one.contains("Settings → Extractor subsystem"), "{one}");
     assert!(!one.contains("classifier"), "names only what fails: {one}");
 
     let rest = subsystem_failure_notice(&[
@@ -249,4 +257,8 @@ fn subsystem_failure_notice_names_flags_and_settings_for_each_failing_subsystem(
     ] {
         assert!(rest.contains(part), "missing {part:?} in: {rest}");
     }
+    assert!(
+        rest.find("engagement classifier") < rest.find("; the comprehension classifier"),
+        "in the order given, joined by \"; \": {rest}"
+    );
 }

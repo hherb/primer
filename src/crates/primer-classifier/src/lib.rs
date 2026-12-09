@@ -47,10 +47,8 @@ pub trait EngagementClassifier: Send + Sync {
         None
     }
 
-    /// How many calls in a row have soft-failed (a backend error or
-    /// unparseable output); 0 after a success. Errors never propagate, so
-    /// this is the only sign that the subsystem has stopped recording
-    /// (issue #352 item 4). Implementations that cannot fail keep the
+    /// Calls in a row that produced nothing usable; 0 after a success. See
+    /// `primer_core::subsystem`. Implementations that cannot fail keep the
     /// default.
     fn consecutive_failures(&self) -> u32 {
         0

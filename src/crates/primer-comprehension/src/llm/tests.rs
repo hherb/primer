@@ -392,8 +392,15 @@ impl InferenceBackend for ScriptedBackend {
 #[tokio::test]
 async fn the_streak_counts_soft_failures_and_a_good_reply_ends_it() {
     let good = r#"{"assessments": [{"concept": "gravity", "depth": "Comprehension", "confidence": 0.8, "evidence": "own words"}]}"#;
-    // A backend error, unparseable output, a good reply, another error.
-    let script = [None, Some("not json"), Some(good), None];
+    // A backend error, unparseable output, a good reply, another error,
+    // then a valid reply with no assessments: a success.
+    let script = [
+        None,
+        Some("not json"),
+        Some(good),
+        None,
+        Some(r#"{"assessments": []}"#),
+    ];
     let backend = Arc::new(ScriptedBackend(std::sync::Mutex::new(script.into())));
     let classifier =
         LlmComprehensionClassifier::new(backend, "m".into(), ComprehensionSettings::default());
@@ -401,7 +408,15 @@ async fn the_streak_counts_soft_failures_and_a_good_reply_ends_it() {
     let candidates = vec!["gravity".to_string()];
 
     assert_eq!(classifier.consecutive_failures(), 0);
-    for expected in [1, 2, 0, 1] {
+    for expected in [1, 2, 0, 1, 0] {
+        // With no candidates there is no call, so nothing to count.
+        let before = classifier.consecutive_failures();
+        classifier
+            .classify(ctx(&child, &primer, &[]))
+            .await
+            .unwrap();
+        assert_eq!(classifier.consecutive_failures(), before);
+
         classifier
             .classify(ctx(&child, &primer, &candidates))
             .await

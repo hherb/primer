@@ -1,7 +1,6 @@
-//! The [`BackendNotice`] a main-backend build reports, and the
-//! [`served_identity`] it implies. Split out of `backend.rs` to keep that
-//! file under the size guideline (behaviour-preserving; #352 item 2 added
-//! the `FallbackIdentical` variant).
+//! Operator-facing notices: the [`BackendNotice`] a main-backend build
+//! reports, the [`served_identity`] it implies, and
+//! [`subsystem_failure_notice`] for analysis subsystems that keep failing.
 
 use primer_core::consts::pedagogy::SUBSYSTEM_FAILURE_NOTICE_STREAK;
 use primer_core::subsystem::Subsystem;
@@ -98,11 +97,12 @@ pub fn served_identity(
     }
 }
 
-/// The user-facing line for analysis subsystems that keep failing (issue
-/// #352 item 4), or `None` when `failing` is empty. `failing` is
-/// `DialogueManager::failing_subsystems`. English-only and operator-facing,
-/// like [`BackendNotice`]'s `Display`; it names both the CLI flags and the
-/// GUI Settings section of each subsystem (#341).
+/// The operator-facing line for analysis subsystems that keep failing
+/// (issue #352 item 4), or `None` when `failing` is empty. `failing` is
+/// `DialogueManager::failing_subsystems`. English-only: the same deliberate
+/// exception to the i18n discipline as [`BackendNotice`]'s `Display`
+/// (CLAUDE.md). It names both the CLI flags and the GUI Settings section
+/// of each subsystem (#341).
 pub fn subsystem_failure_notice(failing: &[Subsystem]) -> Option<String> {
     if failing.is_empty() {
         return None;
@@ -126,9 +126,9 @@ pub fn subsystem_failure_notice(failing: &[Subsystem]) -> Option<String> {
         })
         .collect();
     Some(format!(
-        "Not being recorded, after {SUBSYSTEM_FAILURE_NOTICE_STREAK} or more failed turns in a \
-         row: {}. Check that each one's server is running and has its model; the log has the \
-         errors.",
+        "No usable results for {SUBSYSTEM_FAILURE_NOTICE_STREAK} or more calls in a row from: \
+         {}. Check that each one's server is running and has its model, and that the model \
+         answers in time with valid JSON; the log has the errors.",
         named.join("; ")
     ))
 }

@@ -761,8 +761,8 @@ async function refreshSidebar(replyRow = null) {
 async function refreshSignals(replyRow = null) {
   try {
     const signals = await invoke("get_turn_signals");
-    renderSignals(signals);
     renderSubsystemNotice(signals);
+    renderSignals(signals);
     if (replyRow && signals) markServedBy(replyRow, signals.served_by);
   } catch (err) {
     // Sidebar errors are non-critical — log but don't surface.

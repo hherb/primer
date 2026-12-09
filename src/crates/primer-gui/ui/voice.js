@@ -61,6 +61,8 @@
   function renderStartedSession(info) {
     if (info && window.primerRenderSessionInfo) window.primerRenderSessionInfo(info);
     if (window.primerResyncTurnIndices) window.primerResyncTurnIndices();
+    // The signals, learner card and subsystem notice are the old session's.
+    if (window.primerRefreshSidebar) window.primerRefreshSidebar();
   }
 
   function setActive(active) {

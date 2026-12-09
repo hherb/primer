@@ -52,19 +52,21 @@ fn turn(speaker: Speaker) -> Turn {
 
 #[tokio::test]
 async fn the_streak_counts_soft_failures_and_a_good_reply_ends_it() {
-    // A backend error, unparseable output, a good reply, another error.
+    // A backend error, unparseable output, a good reply, another error,
+    // then a valid reply with no concepts (small talk has none): a success.
     let script = [
         None,
         Some("not json"),
         Some(r#"{"child_concepts": ["sky"], "primer_concepts": []}"#),
         None,
+        Some(r#"{"child_concepts": [], "primer_concepts": []}"#),
     ];
     let backend = Arc::new(ScriptedBackend(Mutex::new(script.into())));
     let extractor = LlmConceptExtractor::new(backend, "m".into(), ExtractorSettings::default());
     let (child, primer) = (turn(Speaker::Child), turn(Speaker::Primer));
 
     assert_eq!(extractor.consecutive_failures(), 0);
-    for expected in [1, 2, 0, 1] {
+    for expected in [1, 2, 0, 1, 0] {
         let ctx = ExtractionContext {
             child_turn: &child,
             primer_turn: &primer,

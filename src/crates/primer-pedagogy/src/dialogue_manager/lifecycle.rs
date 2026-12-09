@@ -226,15 +226,17 @@ impl DialogueManager {
         self.secondary_served.get()
     }
 
-    /// The analysis subsystems that have soft-failed on each of their last
-    /// `SUBSYSTEM_FAILURE_NOTICE_STREAK` calls or more (issue #352 item 4).
-    /// Their errors never propagate, so without this a subsystem pointed at
-    /// a dead server stops recording with only a log line. Lagged like the
-    /// results themselves: a turn's calls finish in the background and are
-    /// counted by the time the next turn starts. The GUI shows a notice for
-    /// it; the CLI prints a warning when it changes.
+    /// The analysis subsystems whose last `SUBSYSTEM_FAILURE_NOTICE_STREAK`
+    /// calls or more produced nothing usable (issue #352 item 4). Their
+    /// errors never propagate, so without this a subsystem pointed at a
+    /// dead server shows only in the log. Read live: a call counts when it
+    /// ends, which for a turn's background calls is normally during the
+    /// next turn. A classifier call cut off at its blocking timeout counts
+    /// as a failure; an extractor or comprehension call that never returns
+    /// is not counted (issue #457).
     pub fn failing_subsystems(&self) -> Vec<Subsystem> {
         super::apply::at_failure_streak(
+            // Hand-listed: a new `Subsystem` variant needs an entry here.
             &[
                 (
                     Subsystem::EngagementClassifier,
