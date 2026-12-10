@@ -46,10 +46,9 @@ pub(crate) async fn run_repl(
     let mut stdout = io::stdout();
     let reader = stdin.lock();
 
-    // The secondary backend that served the previous reply, if it did (#352).
-    let mut served_by: Option<String> = None;
-    // The notice for analysis subsystems that keep failing, if any (#352).
-    let mut subsystem_notice: Option<String> = None;
+    // Which backend served the last reply, and whether an analysis
+    // subsystem keeps failing (#352): printed on stderr when they change.
+    let mut notes = crate::operator_notes::OperatorNotes::default();
 
     for line in reader.lines() {
         let line = line?;
@@ -67,11 +66,7 @@ pub(crate) async fn run_repl(
             println!("\nPrimer: That was a good conversation. Until next time.\n");
             // The close waited for the last turn's calls: say so if they
             // completed a failure streak.
-            let now = primer_engine::subsystem_failure_notice(&dm.failing_subsystems());
-            if let Some(line) = crate::cli_support::subsystem_notice_line(
-                subsystem_notice.as_deref(),
-                now.as_deref(),
-            ) {
+            if let Some(line) = notes.subsystem_change(dm) {
                 eprintln!("{line}\n");
             }
             break;
@@ -100,25 +95,12 @@ pub(crate) async fn run_repl(
                     eprintln!("\n(no response generated)\n");
                 }
                 // Say so once when replies start (or stop) coming from the
-                // fallback / routed backend. Only after a reply: a failed
-                // turn was served by nobody.
-                let now = dm.last_secondary_served();
-                if let Some(note) =
-                    crate::cli_support::served_by_note(served_by.as_deref(), now.as_deref())
-                {
-                    eprintln!("{note}\n");
-                }
-                served_by = now;
-                // Same for a classifier / extractor / comprehension classifier
-                // that has failed several turns in a row.
-                let now = primer_engine::subsystem_failure_notice(&dm.failing_subsystems());
-                if let Some(line) = crate::cli_support::subsystem_notice_line(
-                    subsystem_notice.as_deref(),
-                    now.as_deref(),
-                ) {
+                // fallback / routed backend, and when a classifier / extractor
+                // / comprehension classifier has failed several calls in a row.
+                // Only after a reply: a failed turn was served by nobody.
+                for line in notes.after_reply(dm) {
                     eprintln!("{line}\n");
                 }
-                subsystem_notice = now;
             }
             Err(PrimerError::Inference(inf)) => {
                 if prefix_printed {

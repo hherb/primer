@@ -15,6 +15,9 @@ use primer_speech::voice_loop::Responder;
 /// about the dialogue engine.
 pub struct DialogueResponder<'b> {
     pub(super) dialogue: &'b mut primer_pedagogy::DialogueManager,
+    /// The served-by note and the failing-subsystems warning, printed on
+    /// stderr after a reply exactly as the text REPL does (issue #458).
+    pub(super) notes: crate::operator_notes::OperatorNotes,
 }
 
 impl<'b> Responder for DialogueResponder<'b> {
@@ -27,9 +30,14 @@ impl<'b> Responder for DialogueResponder<'b> {
         // on `transcript` doesn't have to outlive the await.
         let transcript = transcript.to_string();
         Box::pin(async move {
-            self.dialogue
+            let reply = self
+                .dialogue
                 .respond_to_streaming(&transcript, |chunk| on_chunk(chunk))
-                .await
+                .await?;
+            for line in self.notes.after_reply(self.dialogue) {
+                eprintln!("{line}");
+            }
+            Ok(reply)
         })
     }
 }
