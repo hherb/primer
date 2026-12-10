@@ -512,9 +512,11 @@ spawn_worker() {
   if [ "$BYPASS" = "1" ]; then
     perm_args="--dangerously-skip-permissions"
   fi
+  # env -u: an exported API key would override the subscription login the
+  # loop (and its usage-limit wait) is built around.
   # shellcheck disable=SC2086  # perm_args is deliberately word-split
   run_with_timeout "$((TIMEOUT_HOURS * 3600))" \
-    env TECHDEBT_OUTCOME_FILE="$OUTCOME_FILE" \
+    env -u ANTHROPIC_API_KEY TECHDEBT_OUTCOME_FILE="$OUTCOME_FILE" \
         TECHDEBT_INCLUDE_EPICS="$INCLUDE_EPICS" \
         TECHDEBT_FORCE_ISSUE="$FORCE_ISSUE" \
         TECHDEBT_SMOKE="$SMOKE" \
