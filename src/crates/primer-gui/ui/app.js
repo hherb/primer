@@ -521,12 +521,12 @@ function setupTurnCompleteListener() {
   // The text session lives on after the loop exits by itself, and no
   // `response_complete` follows a quit phrase ("bye" is shown but is never
   // a session turn), a TTS error, or a cancelled reply. So the indices
-  // come from the backend here.
-  // shortcut: a reply recorded just before a TTS error keeps no index, so
-  // its sidebar entry scrolls nowhere (issue #455).
+  // come from the backend here. The reply row goes along: a reply that
+  // was recorded just before a TTS error has no index yet (issue #455).
   listen("primer://voice/exit", () => {
+    const replyRow = currentReplyRow();
     finaliseStreamingBubble({ aborted: false });
-    resyncTurnIndices();
+    resyncTurnIndices(replyRow);
   });
 }
 
@@ -1273,7 +1273,13 @@ function lastChildRow() {
 /// (issue #441). The next index is the session's turn count, and a bubble
 /// at or past it is not one of its turns (a quit phrase, or a row of the
 /// session that voice mode replaced), so nothing may address it.
-async function resyncTurnIndices() {
+/// `replyRow` is the reply that was still unfinalised when the voice loop
+/// exited, if any. It has no index, because only `response_complete` tags
+/// a voice reply. If the session's last turn is a reply that no bubble
+/// carries, that turn is this row (issue #455: the reply was recorded and
+/// then speaking it failed). A reply the session did not record leaves a
+/// child turn last, so the row stays without an index.
+async function resyncTurnIndices(replyRow = null) {
   let turns;
   try {
     turns = (await invoke("list_session_turns")) ?? [];
@@ -1285,6 +1291,15 @@ async function resyncTurnIndices() {
   state.nextTurnIndex = turns.length;
   for (const row of dom.chatScroll.querySelectorAll(".bubble-row[data-turn-index]")) {
     if (Number(row.dataset.turnIndex) >= turns.length) setTurnIndex(row, null);
+  }
+  const last = turns[turns.length - 1];
+  if (
+    replyRow &&
+    !replyRow.dataset.turnIndex &&
+    last?.speaker === "primer" &&
+    !dom.chatScroll.querySelector(`.bubble-row[data-turn-index="${last.index}"]`)
+  ) {
+    setTurnIndex(replyRow, last.index);
   }
 }
 

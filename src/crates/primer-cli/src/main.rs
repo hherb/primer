@@ -16,6 +16,7 @@
 
 mod cli;
 mod cli_support;
+mod operator_notes;
 mod repl;
 mod setup;
 

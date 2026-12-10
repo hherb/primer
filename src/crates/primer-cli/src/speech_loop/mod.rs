@@ -182,7 +182,10 @@ pub async fn run(cfg: SpeechLoopConfig, dialogue: &mut DialogueManager) -> Resul
 
     // Wire DialogueManager via the borrowed-Responder adapter.
     let responder: Box<dyn primer_speech::voice_loop::Responder + '_> =
-        Box::new(dialogue_responder::DialogueResponder { dialogue });
+        Box::new(dialogue_responder::DialogueResponder {
+            dialogue,
+            notes: Default::default(),
+        });
 
     let observer = StdoutObserver::new(cfg.verbose);
 
