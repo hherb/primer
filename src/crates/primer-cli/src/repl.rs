@@ -1,5 +1,5 @@
-//! The text REPL: open or resume the session, then read lines until a
-//! quit word or EOF. Moved verbatim out of `async_main`.
+//! The text REPL: open or resume the session, read lines until a quit word
+//! or the end of input, then close the session.
 
 use std::io::{self, BufRead, Write};
 use std::path::Path;
@@ -12,7 +12,8 @@ use primer_storage::SqliteSessionStore;
 
 use crate::Cli;
 
-/// Run the REPL on `dm` until the child quits or stdin closes.
+/// Run the REPL on `dm` until the child quits or stdin closes, then close
+/// the session.
 pub(crate) async fn run_repl(
     cli: &Cli,
     dm: &mut DialogueManager,
@@ -42,15 +43,48 @@ pub(crate) async fn run_repl(
         println!("\nPrimer: {greeting}\n");
     }
 
-    let stdin = io::stdin();
-    let mut stdout = io::stdout();
-    let reader = stdin.lock();
+    converse_and_close(cli, dm, io::stdin().lock(), cli_locale).await
+}
 
+/// Hold the conversation over `input`, then close the session on every exit:
+/// a quit word, the end of input (Ctrl+D, piped stdin) or an error. The close
+/// records the end time and waits for the last exchange's analysis calls, so
+/// their rows reach the session DB before the process exits (issue #465).
+async fn converse_and_close(
+    cli: &Cli,
+    dm: &mut DialogueManager,
+    input: impl BufRead,
+    cli_locale: Locale,
+) -> anyhow::Result<()> {
     // Which backend served the last reply, and whether an analysis
     // subsystem keeps failing (#352): printed on stderr when they change.
     let mut notes = crate::operator_notes::OperatorNotes::default();
 
-    for line in reader.lines() {
+    let said_bye = read_lines(cli, dm, input, &mut notes, cli_locale).await;
+    dm.close_session().await;
+    if matches!(said_bye, Ok(true)) {
+        println!("\nPrimer: That was a good conversation. Until next time.\n");
+    }
+    // The close waited for the last turn's calls: say so if they completed
+    // a failure streak.
+    if let Some(line) = notes.subsystem_change(dm) {
+        eprintln!("{line}\n");
+    }
+    said_bye.map(|_| ())
+}
+
+/// Answer each line of `input`. Returns `true` when a quit word ended the
+/// conversation and `false` when the input ended.
+async fn read_lines(
+    cli: &Cli,
+    dm: &mut DialogueManager,
+    input: impl BufRead,
+    notes: &mut crate::operator_notes::OperatorNotes,
+    cli_locale: Locale,
+) -> anyhow::Result<bool> {
+    let mut stdout = io::stdout();
+
+    for line in input.lines() {
         let line = line?;
         let input = line.trim();
 
@@ -62,14 +96,7 @@ pub(crate) async fn run_repl(
             || input.eq_ignore_ascii_case("exit")
             || input.eq_ignore_ascii_case("bye")
         {
-            dm.close_session().await;
-            println!("\nPrimer: That was a good conversation. Until next time.\n");
-            // The close waited for the last turn's calls: say so if they
-            // completed a failure streak.
-            if let Some(line) = notes.subsystem_change(dm) {
-                eprintln!("{line}\n");
-            }
-            break;
+            return Ok(true);
         }
 
         // Generate the Primer's response, printing tokens as they arrive.
@@ -167,5 +194,32 @@ pub(crate) async fn run_repl(
         stdout.flush()?;
     }
 
-    Ok(())
+    Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use clap::Parser;
+    use primer_core::i18n::Locale;
+
+    use super::converse_and_close;
+    use crate::Cli;
+    use crate::operator_notes::tests::dialogue_manager;
+
+    /// Issue #465: input that ends without a quit word (Ctrl+D, piped stdin)
+    /// still closes the session, as a quit word does.
+    #[tokio::test]
+    async fn the_session_is_closed_at_end_of_input_and_on_a_quit_word() {
+        let cli = Cli::parse_from(["primer"]);
+        for input in ["why is the sky blue?\n", "why is the sky blue?\nbye\n"] {
+            let mut dm = dialogue_manager();
+            converse_and_close(&cli, &mut dm, Cursor::new(input), Locale::English)
+                .await
+                .expect("repl");
+            assert_eq!(dm.session.turns.len(), 2, "{input:?}");
+            assert!(dm.session.ended_at.is_some(), "{input:?}");
+        }
+    }
 }
