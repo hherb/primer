@@ -297,7 +297,7 @@ make_stub_env() {
 # Evidence trail (review finding 2): record argv + the env-var contract the
 # driver promised the worker, before doing anything else, so a wrong flag
 # or wrong var name fails a test instead of passing silently.
-echo "argv=$* smoke=${TECHDEBT_SMOKE:-} force=${TECHDEBT_FORCE_ISSUE:-} epics=${TECHDEBT_INCLUDE_EPICS:-}" \
+echo "argv=$* smoke=${TECHDEBT_SMOKE:-} force=${TECHDEBT_FORCE_ISSUE:-} epics=${TECHDEBT_INCLUDE_EPICS:-} apikey=${ANTHROPIC_API_KEY:-}" \
   >> "${CLAUDE_CALLS:?}"
 n=$(cat "${STUB_COUNTER:?}"); n=$((n + 1)); echo "$n" > "$STUB_COUNTER"
 line=$(sed -n "${n}p" "${STUB_SCENARIO:?}")
@@ -464,6 +464,15 @@ t_teardown
 t_setup; make_stub_env smoke-ok
 run_main --smoke
 t_assert_ok "--smoke sets TECHDEBT_SMOKE=1 for the worker" grep -q "smoke=1" "$CLAUDE_CALLS"
+t_teardown
+
+# An exported ANTHROPIC_API_KEY makes `claude -p` bill that API account
+# instead of the subscription the loop's usage-limit handling is built for
+# (a smoke run died on "Credit balance is too low"). The worker must not
+# inherit it.
+t_setup; make_stub_env smoke-ok
+ANTHROPIC_API_KEY=sk-test-should-not-leak run_main --smoke
+t_assert_ok "worker does not inherit ANTHROPIC_API_KEY" grep -q "apikey= *$" "$CLAUDE_CALLS"
 t_teardown
 
 t_setup; make_stub_env merged dry
