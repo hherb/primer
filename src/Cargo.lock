@@ -3519,7 +3519,9 @@ name = "primer-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "clap",
+ "futures",
  "primer-classifier",
  "primer-comprehension",
  "primer-core",
@@ -3528,6 +3530,7 @@ dependencies = [
  "primer-extractor",
  "primer-inference",
  "primer-kb-load",
+ "primer-knowledge",
  "primer-pedagogy",
  "primer-speech",
  "primer-storage",

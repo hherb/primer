@@ -36,6 +36,12 @@ anyhow.workspace = true
 # build is suppressed via `cfg(feature = "speech")` at the use sites.
 ringbuf.workspace = true
 
+[dev-dependencies]
+# Mock backend + classifier for the operator-notes test.
+async-trait.workspace = true
+futures.workspace = true
+primer-knowledge = { path = "../primer-knowledge" }
+
 [features]
 # Hybrid retrieval is default-on (BM25 + dense-vector RRF via BGE-M3).
 # The cdn.pyke.io ort-runtime download is proven in CI on Linux (the
