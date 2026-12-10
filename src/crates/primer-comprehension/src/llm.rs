@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use tracing::warn;
+use tracing::{debug, warn};
 
 use primer_core::comprehension::{
     ComprehensionAssessment, ComprehensionContext, ComprehensionResult,
@@ -199,10 +199,11 @@ fn speaker_label(s: Speaker) -> &'static str {
 
 // ─── Output parser ─────────────────────────────────────────────────────────────
 
+/// `assessments` has no default: an object without it (or the first inner
+/// object of a bare top-level array) is not an answer (issue #457).
 #[derive(serde::Deserialize)]
 struct ClassifierOutput {
-    #[serde(default)]
-    assessments: Vec<RawAssessment>,
+    assessments: Option<Vec<RawAssessment>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -234,6 +235,10 @@ fn parse_classification_output(
     };
     let parsed: ClassifierOutput =
         serde_json::from_str(json_str).map_err(|e| format!("JSON parse error: {e}"))?;
+    let assessments = parsed
+        .assessments
+        .ok_or_else(|| "no `assessments` key in the JSON object".to_string())?;
+    let returned = assessments.len();
 
     // Normalize the candidate list once (not per assessment). The
     // shared `normalize_concept_key` is the same rule the extractor
@@ -244,10 +249,10 @@ fn parse_classification_output(
         .map(|c| (normalize_concept_key(c), c))
         .collect();
 
-    let mut out: Vec<ComprehensionAssessment> = Vec::with_capacity(parsed.assessments.len());
+    let mut out: Vec<ComprehensionAssessment> = Vec::with_capacity(returned);
     let mut index_by_concept: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
-    for a in parsed.assessments {
+    for a in assessments {
         // Match the concept against the candidate list (defends against
         // the LLM inventing concepts). Matching is trimmed and
         // case-insensitive — small local models routinely echo
@@ -261,16 +266,23 @@ fn parse_classification_output(
             .find(|(n, _)| *n == concept_returned)
         {
             Some((_, c)) => (*c).clone(),
-            None => continue,
+            None => {
+                debug!(concept = %a.concept, "comprehension: dropped, concept is not a candidate");
+                continue;
+            }
         };
         // Drop assessments with out-of-range confidence.
         if !(0.0..=1.0).contains(&a.confidence) {
+            debug!(concept = %canonical, confidence = a.confidence, "comprehension: dropped, confidence outside 0..=1");
             continue;
         }
         // Drop assessments with unknown depth name.
         let depth = match depth_from_name(&a.depth) {
             Some(d) => d,
-            None => continue,
+            None => {
+                debug!(concept = %canonical, depth = %a.depth, "comprehension: dropped, unknown depth name");
+                continue;
+            }
         };
         let evidence = a.evidence.map(|e| {
             let trimmed = truncate_to_chars(&e, evidence_max_chars);
@@ -312,14 +324,24 @@ fn parse_classification_output(
         }
     }
 
+    // An empty list is a valid answer (the child engaged with nothing); a
+    // reply whose every entry was dropped is not.
+    if returned > 0 && out.is_empty() {
+        return Err(format!(
+            "all {returned} assessments dropped (concept not a candidate, confidence outside 0..=1, or unknown depth name)"
+        ));
+    }
     Ok(ComprehensionResult { assessments: out })
 }
 
+/// The depth a model named, ignoring case and surrounding whitespace:
+/// small local models often write `"comprehension"`.
 fn depth_from_name(name: &str) -> Option<UnderstandingDepth> {
+    let name = name.trim();
     UnderstandingDepth::ALL
         .iter()
         .copied()
-        .find(|d| d.name() == name)
+        .find(|d| d.name().eq_ignore_ascii_case(name))
 }
 
 // ─── Tests ─────────────────────────────────────────────────────────────────────

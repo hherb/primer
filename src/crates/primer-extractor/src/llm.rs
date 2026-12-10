@@ -174,12 +174,12 @@ fn speaker_label(s: Speaker) -> &'static str {
 
 // ── Output parser ─────────────────────────────────────────────────────────────
 
+/// Both keys are optional on their own (a model may leave out an empty
+/// list), but an object with neither is not an extraction (issue #457).
 #[derive(serde::Deserialize)]
 struct ExtractorOutput {
-    #[serde(default)]
-    child_concepts: Vec<String>,
-    #[serde(default)]
-    primer_concepts: Vec<String>,
+    child_concepts: Option<Vec<String>>,
+    primer_concepts: Option<Vec<String>>,
 }
 
 fn parse_extraction_output(
@@ -201,10 +201,25 @@ fn parse_extraction_output(
     let parsed: ExtractorOutput =
         serde_json::from_str(json_str).map_err(|e| format!("JSON parse error: {e}"))?;
 
-    Ok(ConceptExtraction {
-        child_concepts: normalize_concepts(parsed.child_concepts, per_concept_chars),
-        primer_concepts: normalize_concepts(parsed.primer_concepts, per_concept_chars),
-    })
+    if parsed.child_concepts.is_none() && parsed.primer_concepts.is_none() {
+        return Err("neither `child_concepts` nor `primer_concepts` in the JSON object".into());
+    }
+    let child = parsed.child_concepts.unwrap_or_default();
+    let primer = parsed.primer_concepts.unwrap_or_default();
+    let returned = child.len() + primer.len();
+    let extraction = ConceptExtraction {
+        child_concepts: normalize_concepts(child, per_concept_chars),
+        primer_concepts: normalize_concepts(primer, per_concept_chars),
+    };
+    // Two empty lists are a valid answer (small talk has no topics); a
+    // reply whose every concept was dropped is not.
+    if returned > 0 && extraction.child_concepts.is_empty() && extraction.primer_concepts.is_empty()
+    {
+        return Err(format!(
+            "all {returned} concepts dropped (blank or over {per_concept_chars} chars)"
+        ));
+    }
+    Ok(extraction)
 }
 
 /// Lower-case, trim (via the shared `normalize_concept_key` — the
