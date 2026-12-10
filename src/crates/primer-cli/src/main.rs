@@ -381,10 +381,11 @@ async fn async_main() -> anyhow::Result<()> {
         // Responder adapter, drives the state machine.
         let mut notes = operator_notes::OperatorNotes::default();
         let result = speech_loop::run(cfg, &mut dm, &mut notes).await;
-        // Close on every exit (quit phrase, Ctrl+C, error), so the end time
-        // and the last exchange's analysis rows reach the session DB (issue
-        // #465). A start that failed before any turn has nothing to close,
-        // and closing it would save an empty session.
+        // Close whenever the loop returns (quit phrase or error), so the end
+        // time and the last exchange's analysis rows reach the session DB
+        // (issue #465). A start that failed before any turn has nothing to
+        // close, and closing it would save an empty session. Ctrl+C still
+        // kills the process without a close (issue #470).
         if !dm.session.turns.is_empty() {
             dm.close_session().await;
             if let Some(line) = notes.subsystem_change(&dm) {
