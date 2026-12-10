@@ -20,6 +20,7 @@ use primer_core::error::Result;
 use primer_core::inference::InferenceBackend;
 use primer_core::knowledge::KnowledgeBase;
 use primer_core::learner::LearnerModel;
+use primer_core::subsystem::Subsystem;
 
 use super::{DialogueManager, DialogueManagerStores, DialogueManagerSubsystems};
 use crate::prompt_pack;
@@ -223,6 +224,35 @@ impl DialogueManager {
     /// with it; the CLI prints a note when it changes.
     pub fn last_secondary_served(&self) -> Option<String> {
         self.secondary_served.get()
+    }
+
+    /// The analysis subsystems whose last `SUBSYSTEM_FAILURE_NOTICE_STREAK`
+    /// calls or more produced nothing usable (issue #352 item 4). Their
+    /// errors never propagate, so without this a subsystem pointed at a
+    /// dead server shows only in the log. Read live: a call counts when it
+    /// ends, which for a turn's background calls is normally during the
+    /// next turn. A classifier call cut off at its blocking timeout counts
+    /// as a failure; an extractor or comprehension call that never returns
+    /// is not counted (issue #457).
+    pub fn failing_subsystems(&self) -> Vec<Subsystem> {
+        super::apply::at_failure_streak(
+            // Hand-listed: a new `Subsystem` variant needs an entry here.
+            &[
+                (
+                    Subsystem::EngagementClassifier,
+                    self.classifier.consecutive_failures(),
+                ),
+                (
+                    Subsystem::ConceptExtractor,
+                    self.extractor.consecutive_failures(),
+                ),
+                (
+                    Subsystem::ComprehensionClassifier,
+                    self.comprehension.consecutive_failures(),
+                ),
+            ],
+            primer_core::consts::pedagogy::SUBSYSTEM_FAILURE_NOTICE_STREAK,
+        )
     }
 
     /// Last `PedagogicalIntent` selected by `decide_intent` (used by `--verbose`).

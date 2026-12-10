@@ -288,5 +288,20 @@ pub(crate) fn served_by_note(before: Option<&str>, now: Option<&str>) -> Option<
     })
 }
 
+/// The stderr line for a change in the failing-subsystems notice (issue
+/// #352 item 4). `before` and `now` are
+/// `primer_engine::subsystem_failure_notice` after the previous and the
+/// latest reply. `None` when nothing changed. English-only and
+/// operator-facing, like the startup `Warning:` lines.
+pub(crate) fn subsystem_notice_line(before: Option<&str>, now: Option<&str>) -> Option<String> {
+    if before == now {
+        return None;
+    }
+    Some(match now {
+        Some(notice) => format!("Warning: {notice}"),
+        None => "Note: the analysis subsystems are recording again.".to_string(),
+    })
+}
+
 #[cfg(test)]
 mod tests;

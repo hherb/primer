@@ -114,9 +114,13 @@ pub async fn start_voice_mode<R: tauri::Runtime>(
 
     // 5. Construct the responder + observer + spawn the loop.
     let dm_arc = Arc::clone(&active_session.dialogue_manager);
-    let observer = crate::voice::observer::TauriEventObserver::new(app.clone(), locale);
-    let responder: Box<dyn primer_speech::voice_loop::Responder + 'static> =
-        Box::new(crate::voice::responder::ArcDmResponder::new(dm_arc));
+    let responder = crate::voice::responder::ArcDmResponder::new(dm_arc);
+    let observer = crate::voice::observer::TauriEventObserver::new(
+        app.clone(),
+        locale,
+        responder.indices_slot(),
+    );
+    let responder: Box<dyn primer_speech::voice_loop::Responder + 'static> = Box::new(responder);
 
     is_speaking.store(false, Ordering::SeqCst);
     let (handle, join) = primer_speech::voice_loop::run_loop(

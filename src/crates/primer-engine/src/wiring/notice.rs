@@ -1,7 +1,9 @@
-//! The [`BackendNotice`] a main-backend build reports, and the
-//! [`served_identity`] it implies. Split out of `backend.rs` to keep that
-//! file under the size guideline (behaviour-preserving; #352 item 2 added
-//! the `FallbackIdentical` variant).
+//! Operator-facing notices: the [`BackendNotice`] a main-backend build
+//! reports, the [`served_identity`] it implies, and
+//! [`subsystem_failure_notice`] for analysis subsystems that keep failing.
+
+use primer_core::consts::pedagogy::SUBSYSTEM_FAILURE_NOTICE_STREAK;
+use primer_core::subsystem::Subsystem;
 
 /// A non-fatal degradation of the configured fallback / router legs,
 /// returned by [`build_main_backend`](super::build_main_backend) so a UI can tell the user instead of
@@ -93,4 +95,40 @@ pub fn served_identity(
         ),
         _ => (kind.to_string(), main_model.to_string()),
     }
+}
+
+/// The operator-facing line for analysis subsystems that keep failing
+/// (issue #352 item 4), or `None` when `failing` is empty. `failing` is
+/// `DialogueManager::failing_subsystems`. English-only: the same deliberate
+/// exception to the i18n discipline as [`BackendNotice`]'s `Display`
+/// (CLAUDE.md). It names both the CLI flags and the GUI Settings section
+/// of each subsystem (#341).
+pub fn subsystem_failure_notice(failing: &[Subsystem]) -> Option<String> {
+    if failing.is_empty() {
+        return None;
+    }
+    let named: Vec<String> = failing
+        .iter()
+        .map(|subsystem| {
+            let (what, flag, section) = match subsystem {
+                Subsystem::EngagementClassifier => {
+                    ("engagement classifier", "classifier", "Classifier")
+                }
+                Subsystem::ConceptExtractor => ("concept extractor", "extractor", "Extractor"),
+                Subsystem::ComprehensionClassifier => {
+                    ("comprehension classifier", "comprehension", "Comprehension")
+                }
+            };
+            format!(
+                "the {what} (`--{flag}-backend` / `--{flag}-model`, \
+                 or Settings → {section} subsystem)"
+            )
+        })
+        .collect();
+    Some(format!(
+        "No usable results for {SUBSYSTEM_FAILURE_NOTICE_STREAK} or more calls in a row from: \
+         {}. Check that each one's server is running and has its model, and that the model \
+         answers in time with valid JSON; the log has the errors.",
+        named.join("; ")
+    ))
 }

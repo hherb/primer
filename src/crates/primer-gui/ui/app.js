@@ -24,6 +24,7 @@ const dom = {
   errorBanner: document.getElementById("error-banner"),
   backendNoticeBanner: document.getElementById("backend-notice-banner"),
   retrievalNoticeBanner: document.getElementById("retrieval-notice-banner"),
+  subsystemNoticeBanner: document.getElementById("subsystem-notice-banner"),
   composer: document.getElementById("composer"),
   input: document.getElementById("input"),
   send: document.getElementById("send"),
@@ -103,7 +104,9 @@ const state = {
   /// Next zero-based turn index in the session timeline. Grows by 2
   /// per successful exchange (child + primer) and rolls back by 1 on a
   /// mid-stream error (the dropped Primer turn — see CLAUDE.md
-  /// "the partial Primer turn is not recorded into the session"). Used
+  /// "the partial Primer turn is not recorded into the session"). Voice
+  /// mode sets it from the backend: on each `response_complete`, and when
+  /// the loop starts or exits (`resyncTurnIndices`). Used
   /// to tag bubble DOM elements with `data-turn-index` so the Session
   /// sidebar's click-to-scroll can address them in O(1).
   nextTurnIndex: 0,
@@ -204,6 +207,7 @@ function resetSessionHeader() {
   dom.sessionInfo.innerHTML = `<span class="muted">No session</span>`;
   dom.backendNoticeBanner.hidden = true;
   dom.retrievalNoticeBanner.hidden = true;
+  dom.subsystemNoticeBanner.hidden = true;
 }
 
 function setupSettingsButton() {
@@ -239,6 +243,7 @@ async function handleSessionReady({ info, shouldReplay }) {
   // A failed info fetch below must not leave the previous session's notice up.
   dom.backendNoticeBanner.hidden = true;
   dom.retrievalNoticeBanner.hidden = true;
+  dom.subsystemNoticeBanner.hidden = true;
 
   const sessionInfo =
     info ?? (await invoke("current_session_info").catch(() => null));
@@ -504,13 +509,24 @@ function setupTurnCompleteListener() {
     refreshSidebar(replyRow);
   });
   // Voice turns produce the same Turn records as text turns, so the same
-  // finalise + sidebar refresh applies. The voice event carries session_id
-  // + child_turn_index + primer_turn_index; the reply row is found as the
-  // streaming bubble instead, because voice rows carry the wrong index (#441).
-  listen("primer://voice/response_complete", (_event) => {
+  // finalise + sidebar refresh applies. The voice event carries the
+  // exchange's true session turn indices, which the two rows get here
+  // (#441); until then the reply row is known only as the streaming bubble.
+  listen("primer://voice/response_complete", (event) => {
     const replyRow = currentReplyRow();
+    retagVoiceExchange(replyRow, event.payload);
     finaliseStreamingBubble({ aborted: false });
     refreshSidebar(replyRow);
+  });
+  // The text session lives on after the loop exits by itself, and no
+  // `response_complete` follows a quit phrase ("bye" is shown but is never
+  // a session turn), a TTS error, or a cancelled reply. So the indices
+  // come from the backend here.
+  // shortcut: a reply recorded just before a TTS error keeps no index, so
+  // its sidebar entry scrolls nowhere (issue #455).
+  listen("primer://voice/exit", () => {
+    finaliseStreamingBubble({ aborted: false });
+    resyncTurnIndices();
   });
 }
 
@@ -745,12 +761,23 @@ async function refreshSidebar(replyRow = null) {
 async function refreshSignals(replyRow = null) {
   try {
     const signals = await invoke("get_turn_signals");
+    renderSubsystemNotice(signals);
     renderSignals(signals);
     if (replyRow && signals) markServedBy(replyRow, signals.served_by);
   } catch (err) {
     // Sidebar errors are non-critical — log but don't surface.
     console.warn("get_turn_signals failed:", err);
   }
+}
+
+/// Show the notice for analysis subsystems that keep failing (issue #352
+/// item 4), and hide it once they recover. `signals.subsystem_notice` is
+/// null while the classifier, extractor and comprehension classifier are
+/// healthy, or when there is no session.
+function renderSubsystemNotice(signals) {
+  const notice = signals?.subsystem_notice;
+  dom.subsystemNoticeBanner.textContent = notice || "";
+  dom.subsystemNoticeBanner.hidden = !notice;
 }
 
 async function refreshLearner() {
@@ -856,7 +883,8 @@ function renderTurnRow(turn) {
 /// turn index, then briefly outline it so the user can find it. The
 /// bubbles carry `data-turn-index` from append-time (with a roll-back
 /// path on mid-stream error so indices stay aligned with the backend's
-/// session turns); this is a direct DOM query, no per-row
+/// session turns; a voice reply gets its index when it completes); this
+/// is a direct DOM query, no per-row
 /// event-listener bookkeeping needed.
 function scrollChatToTurn(index) {
   const row = dom.chatScroll.querySelector(
@@ -1190,8 +1218,8 @@ function currentReplyRow() {
 /// Mark a reply the secondary (fallback / routed) backend served with a
 /// "via <backend>" pill (issue #352). `backend` is `TurnSignals.served_by`:
 /// null when the main backend served the reply. The row is the one that
-/// just finished streaming, not one found by `data-turn-index`: voice-mode
-/// rows are numbered by the voice loop, not by the session.
+/// just finished streaming, not one found by `data-turn-index`: a reply the
+/// session did not record has no index.
 function markServedBy(row, backend) {
   if (!backend || row.querySelector(".served-by-pill")) return;
   const pill = document.createElement("span");
@@ -1227,20 +1255,70 @@ function finaliseStreamingBubble({ aborted }) {
   state.streamingPrimerEl = null;
 }
 
-/// Append a text chunk to the streaming Primer bubble for `turnIndex`.
+/// Set or clear a bubble row's `data-turn-index`. A null `index` means
+/// the session holds no turn for this bubble, so nothing may address it.
+function setTurnIndex(row, index) {
+  if (!row) return;
+  if (index == null) row.removeAttribute("data-turn-index");
+  else row.dataset.turnIndex = String(index);
+}
+
+/// The newest child bubble row, or undefined when there is none.
+function lastChildRow() {
+  const rows = dom.chatScroll.querySelectorAll(".bubble-row.is-child");
+  return rows[rows.length - 1];
+}
+
+/// Realign the bubbles and the sidebar's turn list with the live session
+/// (issue #441). The next index is the session's turn count, and a bubble
+/// at or past it is not one of its turns (a quit phrase, or a row of the
+/// session that voice mode replaced), so nothing may address it.
+async function resyncTurnIndices() {
+  let turns;
+  try {
+    turns = (await invoke("list_session_turns")) ?? [];
+  } catch (err) {
+    console.warn("list_session_turns failed:", err);
+    return;
+  }
+  renderTurnList(turns);
+  state.nextTurnIndex = turns.length;
+  for (const row of dom.chatScroll.querySelectorAll(".bubble-row[data-turn-index]")) {
+    if (Number(row.dataset.turnIndex) >= turns.length) setTurnIndex(row, null);
+  }
+}
+
+/// Give the voice exchange that just completed its true indices in the
+/// backend's `session.turns` (issue #441). `payload` is the
+/// `primer://voice/response_complete` event: a null index means that turn
+/// was not recorded (the reply after an inference error or a mid-stream
+/// cancel). The
+/// child row is the last one: the next transcript cannot arrive before
+/// this event. `replyRow` is null when the reply was empty.
+function retagVoiceExchange(replyRow, payload) {
+  setTurnIndex(lastChildRow(), payload.child_turn_index);
+  setTurnIndex(replyRow, payload.primer_turn_index);
+  state.nextTurnIndex = payload.next_turn_index;
+}
+
+/// Append a text chunk to the streaming Primer bubble for the voice loop's
+/// reply number `voiceTurn`.
 ///
 /// Called by voice.js for `primer://voice/response_chunk` events. On the
-/// first chunk for a given index, a new streaming bubble is created; on
+/// first chunk for a given reply, a new streaming bubble is created; on
 /// subsequent chunks the existing bubble's text is extended.  When the
-/// response_complete event fires, app.js's listener finalises the bubble
-/// (it stays on screen in its final, non-streaming state) and refreshes the
-/// sidebar, which marks a secondary-served reply.
-function appendPrimerChunk(turnIndex, text) {
-  // If a streaming bubble for this turn index is already alive, append to it.
+/// response_complete event fires, app.js's listener gives the row its
+/// session turn index, finalises the bubble (it stays on screen in its
+/// final, non-streaming state) and refreshes the sidebar, which marks a
+/// secondary-served reply. `voiceTurn` is the loop's own 0-based counter,
+/// not a session turn index, so it goes in `data-voice-turn` and the row
+/// has no `data-turn-index` until the reply completes (#441).
+function appendPrimerChunk(voiceTurn, text) {
+  // If a streaming bubble for this reply is already alive, append to it.
   if (
     state.streamingPrimerEl &&
     state.streamingPrimerEl.parentElement &&
-    state.streamingPrimerEl.parentElement.dataset.turnIndex === String(turnIndex)
+    state.streamingPrimerEl.parentElement.dataset.voiceTurn === String(voiceTurn)
   ) {
     state.streamingPrimerEl.textContent += text;
     scrollToBottom();
@@ -1252,11 +1330,11 @@ function appendPrimerChunk(turnIndex, text) {
     state.streamingPrimerEl.classList.remove("is-streaming");
     state.streamingPrimerEl = null;
   }
-  // Start a new streaming bubble with the given turn index.
+  // Start a new streaming bubble for this reply.
   hideEmptyState();
   const row = document.createElement("div");
   row.className = "bubble-row is-primer";
-  row.dataset.turnIndex = String(turnIndex);
+  row.dataset.voiceTurn = String(voiceTurn);
   const bubble = document.createElement("div");
   bubble.className = "bubble is-streaming";
   bubble.textContent = text;
@@ -1331,6 +1409,7 @@ window.primerShowError          = showError;
 window.primerShowToast          = showToast;
 window.primerRenderSessionInfo  = renderSessionInfo;
 window.primerReturnToPicker     = onSwitchSession;
+window.primerResyncTurnIndices  = resyncTurnIndices;
 
 // Boot. Invoked last so every module-level `const` (notably `mobileQuery`,
 // used by `setupSidebarToggle`) is initialised before `main()` runs.

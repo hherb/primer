@@ -29,5 +29,5 @@ pub use wiring::{
     BackendNotice, BackendParams, ServedSubsystems, SubsystemSettings, build_backend,
     build_classifier, build_comprehension, build_extractor, build_fastembed_embedder,
     build_main_backend, build_ollama_embedder, build_openai_compat_embedder,
-    build_served_subsystems, default_qairt_lib_dir, served_identity,
+    build_served_subsystems, default_qairt_lib_dir, served_identity, subsystem_failure_notice,
 };

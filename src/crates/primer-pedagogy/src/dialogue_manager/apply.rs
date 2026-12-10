@@ -12,6 +12,17 @@
 
 use chrono::Utc;
 use primer_core::conversation::Turn;
+use primer_core::subsystem::Subsystem;
+
+/// The subsystems whose failure streak has reached `threshold`, in the
+/// order given.
+pub(super) fn at_failure_streak(streaks: &[(Subsystem, u32)], threshold: u32) -> Vec<Subsystem> {
+    streaks
+        .iter()
+        .filter(|(_, streak)| *streak >= threshold)
+        .map(|(subsystem, _)| *subsystem)
+        .collect()
+}
 
 /// Push an `EngagementAssessment` into the learner's history buffer and,
 /// when confidence is high enough, update `current_engagement`.

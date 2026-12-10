@@ -36,7 +36,7 @@ pub use backend::{
 pub use embedders::{
     build_fastembed_embedder, build_ollama_embedder, build_openai_compat_embedder,
 };
-pub use notice::{BackendNotice, served_identity};
+pub use notice::{BackendNotice, served_identity, subsystem_failure_notice};
 pub use subsystems::{
     ServedSubsystems, SubsystemSettings, build_classifier, build_comprehension, build_extractor,
     build_served_subsystems,

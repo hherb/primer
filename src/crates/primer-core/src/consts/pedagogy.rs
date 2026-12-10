@@ -18,3 +18,13 @@ pub const DEFAULT_CONTEXT_WINDOW_TURNS: usize = 20;
 /// child+Primer exchange leaves headroom for the rest where the
 /// 20-turn default would overflow. Phase 1.2 step 1.2.5.
 pub const DEFAULT_CONTEXT_WINDOW_TURNS_SMALL_CONTEXT: usize = 8;
+
+/// How many calls in a row a per-turn analysis subsystem (engagement
+/// classifier, concept extractor, comprehension classifier) must fail
+/// before the session reports it (issue #352 item 4). Each runs at most
+/// once per completed turn (the comprehension classifier only when concepts
+/// were extracted), so for the classifier and the extractor this is a
+/// number of turns. More than one, so a single transient failure stays
+/// log-only.
+pub const SUBSYSTEM_FAILURE_NOTICE_STREAK: u32 = 3;
+const _: () = assert!(SUBSYSTEM_FAILURE_NOTICE_STREAK > 1);

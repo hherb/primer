@@ -38,5 +38,12 @@ pub trait ComprehensionClassifier: Send + Sync {
     /// `"stub"`.
     fn identifier(&self) -> &str;
 
+    /// Calls in a row that produced nothing usable; 0 after a success. See
+    /// `primer_core::subsystem`. Implementations that cannot fail keep the
+    /// default.
+    fn consecutive_failures(&self) -> u32 {
+        0
+    }
+
     async fn classify(&self, ctx: ComprehensionContext<'_>) -> Result<ComprehensionResult>;
 }

@@ -154,6 +154,15 @@ pub struct TurnSignals {
     /// #352). Current, not lagged. The frontend marks that reply with a
     /// `via <backend>` pill.
     pub served_by: Option<String>,
+
+    /// The line to show while analysis subsystems keep failing, for example
+    /// a classifier override that points at a dead server; `None` until one
+    /// reaches the streak (issue #352 item 4). Pre-rendered English,
+    /// operator-facing (`primer_engine::subsystem_failure_notice`). Read
+    /// live from the subsystems' counters; normally one turn behind,
+    /// because the sidebar refreshes right after the reply, while that
+    /// turn's calls are still running.
+    pub subsystem_notice: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
