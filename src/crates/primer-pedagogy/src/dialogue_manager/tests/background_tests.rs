@@ -922,3 +922,37 @@ async fn a_classifier_call_cut_off_at_its_timeout_counts_as_a_failure() {
         vec![Subsystem::EngagementClassifier]
     );
 }
+
+/// Issue #457 item 3: every call succeeds, but the session store refuses
+/// the results. Nothing reaches disk, so it must be reported; one good save
+/// ends the streak.
+#[tokio::test]
+async fn analysis_saves_the_store_keeps_refusing_are_reported() {
+    let store = Arc::new(ConceptCapturingStore::new());
+    let mut dm = DialogueManager::new(
+        test_learner(),
+        Arc::new(RepeatingBackend),
+        Arc::new(EmptyKnowledge),
+        DialogueManagerStores {
+            session: Some(store.clone() as Arc<dyn primer_core::storage::SessionStore>),
+            learner: None,
+        },
+        default_subsystems(),
+        PedagogyConfig::default(),
+    );
+
+    store.refuse_analysis_saves(true);
+    assert_eq!(dm.failing_subsystems(), vec![]);
+    // Each exchange makes at least one such save, so this many exchanges
+    // reach the streak.
+    for _ in 0..SUBSYSTEM_FAILURE_NOTICE_STREAK {
+        dm.respond_to_streaming("why?", |_| {}).await.unwrap();
+        dm.await_pending_background().await;
+    }
+    assert_eq!(dm.failing_subsystems(), vec![Subsystem::AnalysisStorage]);
+
+    store.refuse_analysis_saves(false);
+    dm.respond_to_streaming("why?", |_| {}).await.unwrap();
+    dm.await_pending_background().await;
+    assert_eq!(dm.failing_subsystems(), vec![]);
+}
