@@ -11,6 +11,8 @@
 //! Where no such event comes (voice mode starting, which replaces the
 //! session, and the loop exiting by itself), the frontend takes the turn
 //! count from the backend and clears the index of every bubble past it.
+//! A reply that was recorded but never got its event (speaking it failed)
+//! takes the index of the session's last turn there (issue #455).
 //!
 //! There is no JS test runner in this crate, so, like
 //! [`crate::served_by_contract`], the guard `include_str!`s the UI asset
@@ -90,11 +92,38 @@ mod tests {
     #[test]
     fn every_voice_exit_resyncs_the_indices() {
         let listener = listener("primer://voice/exit");
-        assert!(listener.contains("resyncTurnIndices();"));
+        assert!(listener.contains("resyncTurnIndices("));
         assert!(
             !listener.contains("reason"),
             "the resync must not depend on why the loop exited"
         );
+    }
+
+    /// A reply recorded just before a TTS error gets no `response_complete`,
+    /// so the exit hands its row to the resync, which gives it the index of
+    /// the session's last turn when that is a reply no bubble carries yet
+    /// (issue #455).
+    #[test]
+    fn a_reply_recorded_before_a_tts_error_gets_the_last_turns_index() {
+        let listener = listener("primer://voice/exit");
+        let capture = listener.find("const replyRow = currentReplyRow();");
+        let finalise = listener.find("finaliseStreamingBubble(");
+        assert!(
+            capture.is_some() && capture < finalise,
+            "the row must be captured before finalising forgets it"
+        );
+        assert!(listener.contains("resyncTurnIndices(replyRow);"));
+
+        let body = fn_body(APP_JS, "async function resyncTurnIndices(");
+        for wiring in [
+            "const last = turns[turns.length - 1];",
+            "!replyRow.dataset.turnIndex",
+            "last?.speaker === \"primer\"",
+            "`.bubble-row[data-turn-index=\"${last.index}\"]`",
+            "setTurnIndex(replyRow, last.index);",
+        ] {
+            assert!(body.contains(wiring), "missing: {wiring}");
+        }
     }
 
     /// `start_voice_mode` replaces the session; the bubbles on screen
