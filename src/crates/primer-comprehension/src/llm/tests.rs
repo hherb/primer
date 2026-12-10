@@ -424,3 +424,62 @@ async fn the_streak_counts_soft_failures_and_a_good_reply_ends_it() {
         assert_eq!(classifier.consecutive_failures(), expected);
     }
 }
+
+/// Issue #457: output that parses but holds nothing usable is a failure too.
+#[tokio::test]
+async fn wrong_shape_json_and_all_dropped_assessments_extend_the_streak() {
+    // No `assessments` key, a bare array, then every entry dropped (not a
+    // candidate, confidence out of range, unknown depth); then a valid
+    // empty list, a failure again, and a reply with one usable entry.
+    let script = [
+        Some("{}"),
+        Some(r#"[{"concept": "gravity", "depth": "Recall", "confidence": 0.8}]"#),
+        Some(r#"{"assessments": [{"concept": "invented", "depth": "Recall", "confidence": 0.8}]}"#),
+        Some(r#"{"assessments": [{"concept": "gravity", "depth": "Recall", "confidence": 80}]}"#),
+        Some(r#"{"assessments": [{"concept": "gravity", "depth": "Guru", "confidence": 0.8}]}"#),
+        Some(r#"{"assessments": []}"#),
+        Some("{}"),
+        Some(
+            r#"{"assessments": [{"concept": "invented", "depth": "Recall", "confidence": 0.8},
+                {"concept": "gravity", "depth": "Recall", "confidence": 0.8}]}"#,
+        ),
+    ];
+    let backend = Arc::new(ScriptedBackend(std::sync::Mutex::new(script.into())));
+    let classifier =
+        LlmComprehensionClassifier::new(backend, "m".into(), ComprehensionSettings::default());
+    let (child, primer) = (turn(Speaker::Child, "?"), turn(Speaker::Primer, "?"));
+    let candidates = vec!["gravity".to_string()];
+
+    for (expected, kept) in [
+        (1, 0),
+        (2, 0),
+        (3, 0),
+        (4, 0),
+        (5, 0),
+        (0, 0),
+        (1, 0),
+        (0, 1),
+    ] {
+        let result = classifier
+            .classify(ctx(&child, &primer, &candidates))
+            .await
+            .unwrap();
+        assert_eq!(classifier.consecutive_failures(), expected);
+        assert_eq!(result.assessments.len(), kept);
+    }
+}
+
+/// Small local models often write the depth in lower case; that is still
+/// a usable reading (issue #457's scenario).
+#[test]
+fn depth_names_match_without_regard_to_case() {
+    assert_eq!(
+        depth_from_name(" comprehension "),
+        Some(UnderstandingDepth::Comprehension)
+    );
+    assert_eq!(
+        depth_from_name("ANALYSIS"),
+        Some(UnderstandingDepth::Analysis)
+    );
+    assert_eq!(depth_from_name("Guru"), None);
+}

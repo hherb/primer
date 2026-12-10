@@ -76,3 +76,36 @@ async fn the_streak_counts_soft_failures_and_a_good_reply_ends_it() {
         assert_eq!(extractor.consecutive_failures(), expected);
     }
 }
+
+/// Issue #457: output that parses but holds nothing usable is a failure too.
+#[tokio::test]
+async fn wrong_shape_json_and_all_dropped_concepts_extend_the_streak() {
+    // Neither expected key, a wrong key, every concept over the cap; then
+    // two valid replies: both lists empty, and one key left out.
+    let script = [
+        Some("{}"),
+        Some(r#"{"topics": ["sky"]}"#),
+        Some(r#"{"child_concepts": ["gravity"], "primer_concepts": []}"#),
+        Some(r#"{"child_concepts": [], "primer_concepts": []}"#),
+        Some("{}"),
+        Some(r#"{"child_concepts": ["sky"]}"#),
+    ];
+    let backend = Arc::new(ScriptedBackend(Mutex::new(script.into())));
+    let settings = ExtractorSettings {
+        per_concept_chars: 3,
+        ..ExtractorSettings::default()
+    };
+    let extractor = LlmConceptExtractor::new(backend, "m".into(), settings);
+    let (child, primer) = (turn(Speaker::Child), turn(Speaker::Primer));
+
+    for (expected, kept) in [(1, 0), (2, 0), (3, 0), (0, 0), (1, 0), (0, 1)] {
+        let ctx = ExtractionContext {
+            child_turn: &child,
+            primer_turn: &primer,
+            recent_turns: &[],
+        };
+        let extraction = extractor.extract(ctx).await.unwrap();
+        assert_eq!(extractor.consecutive_failures(), expected);
+        assert_eq!(extraction.child_concepts.len(), kept);
+    }
+}
