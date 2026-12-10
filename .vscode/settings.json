@@ -1,0 +1,12 @@
+{
+  // The whisper-cpp-plus-sys build script downloads whisper.cpp, sample Gradle projects included
+  // (Gradle 7.5 and 8.1), into src/target. The Java extension imports every Gradle project it finds
+  // and cannot run those versions on Java 21. The first four entries are the extension's defaults.
+  "java.import.exclusions": [
+    "**/node_modules/**",
+    "**/.metadata/**",
+    "**/archetype-resources/**",
+    "**/META-INF/maven/**",
+    "**/target/**"
+  ]
+}
