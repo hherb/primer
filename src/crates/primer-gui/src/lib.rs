@@ -23,6 +23,7 @@ pub mod reasoning_markers;
 pub mod responsive_layout_contract;
 pub mod served_by_contract;
 pub mod state;
+pub mod subsystem_notice_contract;
 pub mod types;
 pub mod validation;
 pub mod voice;

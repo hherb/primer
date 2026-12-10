@@ -21,6 +21,7 @@ pub struct LlmConceptExtractor {
     backend: Arc<dyn InferenceBackend>,
     settings: ExtractorSettings,
     identifier: String,
+    failures: primer_core::subsystem::FailureStreak,
 }
 
 impl LlmConceptExtractor {
@@ -42,6 +43,7 @@ impl LlmConceptExtractor {
             backend,
             settings,
             identifier,
+            failures: Default::default(),
         }
     }
 }
@@ -52,7 +54,12 @@ impl ConceptExtractor for LlmConceptExtractor {
         &self.identifier
     }
 
+    fn consecutive_failures(&self) -> u32 {
+        self.failures.get()
+    }
+
     async fn extract(&self, ctx: ExtractionContext<'_>) -> Result<ConceptExtraction> {
+        let mut call = self.failures.call();
         let prompt = build_extraction_prompt(&ctx);
         let params = primer_core::inference::GenerationParams {
             max_tokens: self.settings.generation_max_tokens,
@@ -72,7 +79,9 @@ impl ConceptExtractor for LlmConceptExtractor {
         };
 
         let truncated = truncate_to_chars(&raw, self.settings.max_output_chars);
-        match parse_extraction_output(truncated, self.settings.per_concept_chars) {
+        let parsed = parse_extraction_output(truncated, self.settings.per_concept_chars);
+        call.ok = parsed.is_ok();
+        match parsed {
             Ok(mut e) => {
                 truncate_concept_lists(&mut e, self.settings.max_concepts_per_speaker);
                 Ok(e)

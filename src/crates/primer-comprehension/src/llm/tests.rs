@@ -358,3 +358,69 @@ async fn classify_returns_empty_on_backend_error() {
     let r = c.classify(ctx(&child, &primer, &candidates)).await.unwrap();
     assert!(r.assessments.is_empty());
 }
+
+/// Answers each call with the next scripted reply; `None` is a backend error.
+struct ScriptedBackend(std::sync::Mutex<std::collections::VecDeque<Option<&'static str>>>);
+
+#[async_trait]
+impl InferenceBackend for ScriptedBackend {
+    fn name(&self) -> &str {
+        "scripted"
+    }
+    async fn is_available(&self) -> bool {
+        true
+    }
+    async fn generate_stream(
+        &self,
+        _prompt: &Prompt,
+        _params: &GenerationParams,
+    ) -> Result<TokenStream> {
+        let reply = self.0.lock().unwrap().pop_front().expect("script ran out");
+        let text = reply
+            .ok_or_else(|| primer_core::error::PrimerError::Inference("server is down".into()))?;
+        let chunk = TokenChunk {
+            text: text.to_string(),
+            done: true,
+            ..Default::default()
+        };
+        Ok(Box::pin(stream::once(async move { Ok(chunk) })))
+    }
+}
+
+/// Issue #352 item 4: a backend error and unparseable output each extend
+/// the failure streak, and a good reply ends it.
+#[tokio::test]
+async fn the_streak_counts_soft_failures_and_a_good_reply_ends_it() {
+    let good = r#"{"assessments": [{"concept": "gravity", "depth": "Comprehension", "confidence": 0.8, "evidence": "own words"}]}"#;
+    // A backend error, unparseable output, a good reply, another error,
+    // then a valid reply with no assessments: a success.
+    let script = [
+        None,
+        Some("not json"),
+        Some(good),
+        None,
+        Some(r#"{"assessments": []}"#),
+    ];
+    let backend = Arc::new(ScriptedBackend(std::sync::Mutex::new(script.into())));
+    let classifier =
+        LlmComprehensionClassifier::new(backend, "m".into(), ComprehensionSettings::default());
+    let (child, primer) = (turn(Speaker::Child, "?"), turn(Speaker::Primer, "?"));
+    let candidates = vec!["gravity".to_string()];
+
+    assert_eq!(classifier.consecutive_failures(), 0);
+    for expected in [1, 2, 0, 1, 0] {
+        // With no candidates there is no call, so nothing to count.
+        let before = classifier.consecutive_failures();
+        classifier
+            .classify(ctx(&child, &primer, &[]))
+            .await
+            .unwrap();
+        assert_eq!(classifier.consecutive_failures(), before);
+
+        classifier
+            .classify(ctx(&child, &primer, &candidates))
+            .await
+            .unwrap();
+        assert_eq!(classifier.consecutive_failures(), expected);
+    }
+}

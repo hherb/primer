@@ -48,6 +48,8 @@ pub(crate) async fn run_repl(
 
     // The secondary backend that served the previous reply, if it did (#352).
     let mut served_by: Option<String> = None;
+    // The notice for analysis subsystems that keep failing, if any (#352).
+    let mut subsystem_notice: Option<String> = None;
 
     for line in reader.lines() {
         let line = line?;
@@ -63,6 +65,15 @@ pub(crate) async fn run_repl(
         {
             dm.close_session().await;
             println!("\nPrimer: That was a good conversation. Until next time.\n");
+            // The close waited for the last turn's calls: say so if they
+            // completed a failure streak.
+            let now = primer_engine::subsystem_failure_notice(&dm.failing_subsystems());
+            if let Some(line) = crate::cli_support::subsystem_notice_line(
+                subsystem_notice.as_deref(),
+                now.as_deref(),
+            ) {
+                eprintln!("{line}\n");
+            }
             break;
         }
 
@@ -98,6 +109,16 @@ pub(crate) async fn run_repl(
                     eprintln!("{note}\n");
                 }
                 served_by = now;
+                // Same for a classifier / extractor / comprehension classifier
+                // that has failed several turns in a row.
+                let now = primer_engine::subsystem_failure_notice(&dm.failing_subsystems());
+                if let Some(line) = crate::cli_support::subsystem_notice_line(
+                    subsystem_notice.as_deref(),
+                    now.as_deref(),
+                ) {
+                    eprintln!("{line}\n");
+                }
+                subsystem_notice = now;
             }
             Err(PrimerError::Inference(inf)) => {
                 if prefix_printed {

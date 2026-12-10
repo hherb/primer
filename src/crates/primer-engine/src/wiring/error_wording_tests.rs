@@ -220,3 +220,45 @@ async fn cloud_blank_key_is_missing() {
     let msg = err_text(build_backend("cloud", "m".into(), &p).await);
     assert!(msg.contains("ANTHROPIC_API_KEY"), "{msg}");
 }
+
+/// Issue #352 item 4: the notice for subsystems that keep failing names,
+/// for each one, its CLI flags and its Settings section; healthy
+/// subsystems produce no notice at all.
+#[test]
+fn subsystem_failure_notice_names_flags_and_settings_for_each_failing_subsystem() {
+    use primer_core::subsystem::Subsystem;
+
+    assert_eq!(subsystem_failure_notice(&[]), None);
+
+    let one = subsystem_failure_notice(&[Subsystem::ConceptExtractor]).unwrap();
+    assert!(
+        one.starts_with("No usable results for 3 or more calls in a row from: the concept"),
+        "{one}"
+    );
+    // A slow model and broken JSON count too, not only a dead server.
+    assert!(one.contains("answers in time with valid JSON"), "{one}");
+    assert!(
+        one.contains("`--extractor-backend` / `--extractor-model`"),
+        "{one}"
+    );
+    assert!(one.contains("Settings → Extractor subsystem"), "{one}");
+    assert!(!one.contains("classifier"), "names only what fails: {one}");
+
+    let rest = subsystem_failure_notice(&[
+        Subsystem::EngagementClassifier,
+        Subsystem::ComprehensionClassifier,
+    ])
+    .unwrap();
+    for part in [
+        "the engagement classifier (`--classifier-backend` / `--classifier-model`",
+        "Settings → Classifier subsystem",
+        "the comprehension classifier (`--comprehension-backend` / `--comprehension-model`",
+        "Settings → Comprehension subsystem",
+    ] {
+        assert!(rest.contains(part), "missing {part:?} in: {rest}");
+    }
+    assert!(
+        rest.find("engagement classifier") < rest.find("; the comprehension classifier"),
+        "in the order given, joined by \"; \": {rest}"
+    );
+}

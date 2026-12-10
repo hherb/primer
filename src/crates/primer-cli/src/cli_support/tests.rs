@@ -642,3 +642,20 @@ fn served_by_note_reports_only_a_change() {
     assert!(back.contains("main backend"), "{back}");
     assert_ne!(to_secondary, back);
 }
+
+/// The REPL prints the failing-subsystems warning when it appears or
+/// changes, a note when it clears, and nothing while it stays the same
+/// (issue #352 item 4).
+#[test]
+fn subsystem_notice_line_reports_only_a_change() {
+    use super::subsystem_notice_line;
+    assert_eq!(subsystem_notice_line(None, None), None);
+    assert_eq!(subsystem_notice_line(Some("a"), Some("a")), None);
+
+    let appeared = subsystem_notice_line(None, Some("a")).expect("a change");
+    assert_eq!(appeared, "Warning: a");
+    let grew = subsystem_notice_line(Some("a"), Some("a; b")).expect("a change");
+    assert_eq!(grew, "Warning: a; b");
+    let cleared = subsystem_notice_line(Some("a"), None).expect("a change");
+    assert!(cleared.starts_with("Note: "), "{cleared}");
+}

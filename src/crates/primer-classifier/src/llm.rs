@@ -21,6 +21,7 @@ pub struct LlmEngagementClassifier {
     identifier: String,
     /// The pre-#316 `llm:{model}` form.
     legacy_identifier: String,
+    failures: primer_core::subsystem::FailureStreak,
 }
 
 impl LlmEngagementClassifier {
@@ -38,6 +39,7 @@ impl LlmEngagementClassifier {
             settings,
             identifier,
             legacy_identifier,
+            failures: Default::default(),
         }
     }
 }
@@ -52,7 +54,12 @@ impl EngagementClassifier for LlmEngagementClassifier {
         Some(&self.legacy_identifier)
     }
 
+    fn consecutive_failures(&self) -> u32 {
+        self.failures.get()
+    }
+
     async fn classify(&self, ctx: EngagementContext<'_>) -> Result<EngagementAssessment> {
+        let mut call = self.failures.call();
         let prompt = build_classification_prompt(&ctx);
         let params = primer_core::inference::GenerationParams {
             max_tokens: self.settings.generation_max_tokens,
@@ -76,7 +83,9 @@ impl EngagementClassifier for LlmEngagementClassifier {
         // Truncate to settings.max_output_chars (char-boundary-safe) before parsing.
         let truncated = truncate_to_chars(&raw, self.settings.max_output_chars);
 
-        match parse_classification_output(truncated) {
+        let parsed = parse_classification_output(truncated);
+        call.ok = parsed.is_ok();
+        match parsed {
             Ok(a) => Ok(a),
             Err(reason) => {
                 let snippet: String = truncated.chars().take(200).collect();

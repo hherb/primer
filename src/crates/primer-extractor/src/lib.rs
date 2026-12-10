@@ -13,6 +13,8 @@ use primer_core::error::Result;
 use primer_core::extractor::{ConceptExtraction, ExtractionContext};
 
 pub mod consts;
+#[cfg(test)]
+mod failure_streak_tests;
 pub mod llm;
 pub mod settings;
 pub mod stub;
@@ -36,6 +38,13 @@ pub trait ConceptExtractor: Send + Sync {
     /// the archive with a different model later. Examples: "llm:cloud-anthropic:claude-haiku-4-5",
     /// "stub", "rule-based-v1".
     fn identifier(&self) -> &str;
+
+    /// Calls in a row that produced nothing usable; 0 after a success. See
+    /// `primer_core::subsystem`. Implementations that cannot fail keep the
+    /// default.
+    fn consecutive_failures(&self) -> u32 {
+        0
+    }
 
     async fn extract(&self, ctx: ExtractionContext<'_>) -> Result<ConceptExtraction>;
 }

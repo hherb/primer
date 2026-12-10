@@ -24,6 +24,7 @@ pub struct LlmComprehensionClassifier {
     backend: Arc<dyn InferenceBackend>,
     settings: ComprehensionSettings,
     identifier: String,
+    failures: primer_core::subsystem::FailureStreak,
 }
 
 impl LlmComprehensionClassifier {
@@ -41,6 +42,7 @@ impl LlmComprehensionClassifier {
             backend,
             settings,
             identifier,
+            failures: Default::default(),
         }
     }
 }
@@ -51,11 +53,16 @@ impl ComprehensionClassifier for LlmComprehensionClassifier {
         &self.identifier
     }
 
+    fn consecutive_failures(&self) -> u32 {
+        self.failures.get()
+    }
+
     async fn classify(&self, ctx: ComprehensionContext<'_>) -> Result<ComprehensionResult> {
         if ctx.candidate_concepts.is_empty() {
             return Ok(ComprehensionResult::empty());
         }
 
+        let mut call = self.failures.call();
         let prompt = build_classification_prompt(&ctx);
         let params = primer_core::inference::GenerationParams {
             max_tokens: self.settings.generation_max_tokens,
@@ -75,12 +82,14 @@ impl ComprehensionClassifier for LlmComprehensionClassifier {
         };
 
         let truncated = truncate_to_chars(&raw, self.settings.max_output_chars);
-        match parse_classification_output(
+        let parsed = parse_classification_output(
             truncated,
             ctx.candidate_concepts,
             self.settings.evidence_max_chars,
             self.settings.confidence_threshold,
-        ) {
+        );
+        call.ok = parsed.is_ok();
+        match parsed {
             Ok(r) => Ok(r),
             Err(reason) => {
                 let snippet: String = truncated
