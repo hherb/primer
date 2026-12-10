@@ -6,6 +6,8 @@ use tauri::Emitter;
 use primer_core::i18n::{Locale, render_inference_error};
 use primer_speech::voice_loop::{ExitReason, LoopObserver, TurnCompletePayload, VoiceState};
 
+use super::responder::ExchangeIndicesSlot;
+
 #[derive(Serialize, Clone)]
 pub struct StateChangeEvent {
     pub state: String,
@@ -20,15 +22,21 @@ pub struct TranscriptEvent {
 
 #[derive(Serialize, Clone)]
 pub struct ResponseChunkEvent {
+    /// The voice loop's 0-based reply counter, not a session turn index.
     pub primer_turn_index: usize,
     pub text: String,
 }
 
+/// The three indices are the exchange's true ones in `session.turns`
+/// (issue #441), from the responder's [`ExchangeIndicesSlot`], not the
+/// loop's own counters. A `null` index means that turn is not in the
+/// session. `session_id` is still the loop's nil placeholder.
 #[derive(Serialize, Clone)]
 pub struct ResponseCompleteEvent {
     pub session_id: uuid::Uuid,
-    pub child_turn_index: usize,
-    pub primer_turn_index: usize,
+    pub child_turn_index: Option<usize>,
+    pub primer_turn_index: Option<usize>,
+    pub next_turn_index: usize,
 }
 
 #[derive(Serialize, Clone)]
@@ -50,11 +58,17 @@ pub struct TauriEventObserver<R: tauri::Runtime = tauri::Wry> {
     /// dev-facing only and must never reach users; `render_inference_error`
     /// substitutes a generic message for that case.
     locale: Locale,
+    /// Where the responder reports each exchange's session turn indices.
+    indices: ExchangeIndicesSlot,
 }
 
 impl<R: tauri::Runtime> TauriEventObserver<R> {
-    pub fn new(app: tauri::AppHandle<R>, locale: Locale) -> Self {
-        Self { app, locale }
+    pub fn new(app: tauri::AppHandle<R>, locale: Locale, indices: ExchangeIndicesSlot) -> Self {
+        Self {
+            app,
+            locale,
+            indices,
+        }
     }
 }
 
@@ -89,10 +103,14 @@ impl<R: tauri::Runtime + 'static> LoopObserver for TauriEventObserver<R> {
     }
 
     fn on_response_complete(&mut self, payload: TurnCompletePayload) {
+        // The payload's indices are the loop's 0-based counters; the
+        // frontend needs the session's (issue #441).
+        let at = *self.indices.lock().unwrap_or_else(|e| e.into_inner());
         let evt = ResponseCompleteEvent {
             session_id: payload.session_id,
-            child_turn_index: payload.child_turn_index,
-            primer_turn_index: payload.primer_turn_index,
+            child_turn_index: at.child,
+            primer_turn_index: at.primer,
+            next_turn_index: at.next,
         };
         if let Err(e) = self.app.emit("primer://voice/response_complete", &evt) {
             tracing::warn!("emit primer://voice/response_complete failed: {e}");
@@ -166,5 +184,59 @@ mod tests {
             json,
             serde_json::json!({"primer_turn_index": 3, "text": "hello"})
         );
+    }
+
+    /// Issue #441: `response_complete` carries the session's turn indices
+    /// from the responder's slot, not the loop counters in the payload.
+    #[test]
+    fn response_complete_carries_the_slots_session_indices() {
+        use crate::voice::responder::ExchangeIndices;
+        use std::sync::{Arc, Mutex};
+        use tauri::Listener;
+
+        let app = tauri::test::mock_app();
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink = Arc::clone(&seen);
+        app.listen("primer://voice/response_complete", move |e| {
+            sink.lock().unwrap().push(e.payload().to_string());
+        });
+        let slot = ExchangeIndicesSlot::default();
+        let mut observer =
+            TauriEventObserver::new(app.handle().clone(), Locale::English, Arc::clone(&slot));
+        let loop_payload = || TurnCompletePayload {
+            session_id: uuid::Uuid::nil(),
+            child_turn_index: 0,
+            primer_turn_index: 0,
+        };
+
+        *slot.lock().unwrap() = ExchangeIndices {
+            child: Some(4),
+            primer: Some(5),
+            next: 6,
+        };
+        observer.on_response_complete(loop_payload());
+        *slot.lock().unwrap() = ExchangeIndices {
+            child: Some(6),
+            primer: None,
+            next: 7,
+        };
+        observer.on_response_complete(loop_payload());
+
+        let seen: Vec<serde_json::Value> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|p| serde_json::from_str(p).unwrap())
+            .collect();
+        let indices = |v: &serde_json::Value| {
+            (
+                v["child_turn_index"].clone(),
+                v["primer_turn_index"].clone(),
+                v["next_turn_index"].clone(),
+            )
+        };
+        use serde_json::json;
+        assert_eq!(indices(&seen[0]), (json!(4), json!(5), json!(6)));
+        assert_eq!(indices(&seen[1]), (json!(6), json!(null), json!(7)));
     }
 }

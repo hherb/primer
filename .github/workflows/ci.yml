@@ -314,7 +314,10 @@ jobs:
         # `speech` feature, which no other test step builds for primer-gui,
         # so without this a reorder of the teardown would pass CI. No audio
         # device or model needed: each test fails before cpal opens.
-        run: cargo test -p primer-gui --features speech --lib commands::voice
+        # The filter is `voice`, not `commands::voice`: the responder and
+        # observer tests (`voice::…`, the #441 turn indices) and the asset
+        # and download tests are gated the same way and ran nowhere.
+        run: cargo test -p primer-gui --features speech --lib voice
 
       - name: cargo test android-native (host)
         # Same #366 guard for `start_voice_mode_android`, plus the shared
@@ -324,7 +327,7 @@ jobs:
         # (derived VAD, re-arm/watchdog, and the recognizer loop exiting on
         # a dropped stop sender), which no other test step builds.
         run: |
-          cargo test -p primer-gui --no-default-features --features android-native --lib commands::voice
+          cargo test -p primer-gui --no-default-features --features android-native --lib voice
           cargo test -p primer-speech --features voice-loop,android-native --lib android
 
       - name: cargo doc (non-default feature arms, rustdoc -D warnings)
