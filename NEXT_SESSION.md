@@ -20,6 +20,7 @@ Plus the docs PR (`docs/next-session-2026-12-10b`, from `main`) with this brief.
 - **Issues filed:**
   - #469: a failing per-turn session or learner save is never shown to the operator.
   - #470: Ctrl+C ends the CLI without closing the session, in both modes.
+  - #472 (final check of this PR): **a bug in #468.** The session-store notice never appears while exchanges yield no concepts.
 
 ## What we shipped this session
 
@@ -40,7 +41,7 @@ Plus the docs PR (`docs/next-session-2026-12-10b`, from `main`) with this brief.
 - **Bug:** `save_classification`, `update_exchange_concepts` and `save_comprehensions` failures were warn-only. With an unwritable session database every analysis call succeeded, nothing reached disk, and no notice appeared.
 - **Fix:**
   - **`turn/spawn_tasks.rs`:** `record_save` counts each of the three saves in `DialogueManager::analysis_save_streak` (a `FailureStreak` shared with the background tasks) and logs a failure as before.
-  - **`failing_subsystems()`** names `Subsystem::AnalysisStorage` at `SUBSYSTEM_FAILURE_NOTICE_STREAK`. One good save ends the streak.
+  - **`failing_subsystems()`** names `Subsystem::AnalysisStorage` at `SUBSYSTEM_FAILURE_NOTICE_STREAK`. One good save ends the streak. A save with no concepts in it wrongly counts as a good one (#472).
   - **`subsystem_failure_notice`** gives it a sentence of its own ("The session database refused 3 or more saves in a row, …"), alone or after the subsystems' sentence.
 - **Tests:** `analysis_saves_the_store_keeps_refusing_are_reported` (fails when the count is removed, and when every save is counted as a failure); the notice wording test covers the new sentence alone and combined.
 - **Docs:** CLAUDE.md (the fallback bullet), README (the engagement-classifier bullet), `docs/devel/06-classifiers-and-learner-model.md`.
@@ -60,8 +61,10 @@ Plus the docs PR (`docs/next-session-2026-12-10b`, from `main`) with this brief.
 
 ### 0. Owner review/merge: #467, then #468; then the docs PR
 - **Acceptance:** CI green on each. After the merges, `gh issue view 465 --json state` shows CLOSED. #457 stays OPEN (item 1).
-- **Order:** #468 is stacked on #467. After #467 is squash-merged, GitHub retargets #468 to `main`; check `gh pr view 468 --json mergeable,baseRefName`. If it then conflicts, merge `origin/main` into the branch.
-- **CI at close:** every check passes on the head commits: 12 on #467 (`3bbe21e`), 7 on #468 (`24ed241`; the CodeQL checks do not run on a PR whose base is not `main`, so they first run on #468 after #467 merges and GitHub retargets it). `git merge-tree` shows `main` + #468 merges without conflict.
+- **Before merging #468:** it has a bug (#472, item 4). Fix it on the branch first, or merge and fix it right after.
+- **Order:** #468 is stacked on #467. After #467 is squash-merged, GitHub retargets #468 to `main`; check `gh pr view 468 --json mergeable,baseRefName`.
+- **#468 will then conflict in CLAUDE.md** (simulated), because the squash loses the shared history. On `fix/subsystem-save-failures-457`: `git fetch origin && git merge origin/main`, then `git checkout --ours CLAUDE.md` (the branch's copy already has #467's text), `git add CLAUDE.md`, commit, push. If `main` has gained other CLAUDE.md edits by then, resolve by hand instead.
+- **CI at close:** every check passes on the head commits: 12 on #467 (`3bbe21e`), 7 on #468 (`24ed241`; the CodeQL checks do not run on a PR whose base is not `main`, so they first run on #468 after #467 merges and GitHub retargets it).
 
 ### 1. Sweep + inline-test detector: re-run EVERY session
 Commands are in the resume block.
@@ -71,7 +74,7 @@ Commands are in the resume block.
 - **#451 indices** (`--features speech`): have three voice exchanges, then click each turn in the sidebar's Session list. Each click should scroll to its own bubble. Say "bye", type a text message, and click its turn: it should scroll to that message. Also type two text messages first and then turn voice mode on: the sidebar list should empty (voice mode starts a new session, #456), and after one voice exchange its two turns should scroll to the new bubbles, not to the old text ones.
 - **#443 pill, text mode:** Settings → Inference backend: Ollama with server URL `http://127.0.0.1:1`, Fallback backend `stub`. Each reply bubble should carry a small `via …` pill. In voice mode, the bubble should also stop looking "in progress" when the reply ends.
 - **#464:** there is no easy trigger for a TTS error after a complete reply (see item 3, #432). If one ever happens, the reply's entry in the sidebar's Session list should scroll to its bubble.
-- **#468 banner:** mock coverage only. A possible trigger, not tried: start a session, make the session database's folder read-only (`chmod a-w ~/.primer`), and send two messages. A banner starting "The session database refused" should appear. Restore with `chmod u+w ~/.primer`.
+- **#468 banner:** mock coverage only. A possible trigger, not tried: start a session with a real model, make the session database's folder read-only (`chmod a-w ~/.primer`), and send three messages about a topic. A banner starting "The session database refused" should appear. With the stub backend it never does until #472 is fixed. Restore with `chmod u+w ~/.primer`.
 - **CLI:** `cargo run --bin primer -- --backend stub --classifier-backend ollama --classifier-model x --ollama-url http://127.0.0.1:1 --embedder-backend none --no-persist` prints one `Warning:` after the fourth reply.
 
 ### 3. Hear #427 (+ #431, #432) on real hardware (owner)
@@ -84,7 +87,9 @@ Commands are in the resume block.
 
 ### 4. Host-completable issues (TDD each)
 - **#457 item 1, an extractor or comprehension call that never returns.** Owner decision first (see "Open decisions"): a cap on the subsystem call, or an HTTP request timeout on the three clients. It is the last open item of #457.
-- **#469: a failing per-turn session or learner save is never shown.** The #468 notice names only the analysis records, and it does not appear at all when no analysis call produces a result.
+- **#472: the #468 notice never appears while exchanges yield no concepts.** `update_exchange_concepts` with two empty lists returns `Ok` without touching the database, and `record_save` counts that as a good save. Do this before #469, which uses the same streak.
+  - **Acceptance:** the concept save is made and counted only when a list is non-empty. `ConceptCapturingStore::update_exchange_concepts` returns `Ok` for two empty lists before it can refuse, as the real store does; `analysis_saves_the_store_keeps_refusing_are_reported` then fails without the fix and passes with it. "Within one or two exchanges" in `consts/pedagogy.rs` and CLAUDE.md is corrected.
+- **#469: a failing per-turn session or learner save is never shown.** The #468 notice names only the analysis records.
   - **Acceptance:** a store whose `save_session` fails three turns in a row makes `failing_subsystems()` non-empty with no analysis save attempted; one good save clears it. The streak field and the `Subsystem::AnalysisStorage` variant are renamed to match, and the notice says the conversation is not being kept either.
 - **#470: Ctrl+C ends the CLI without closing the session.**
   - **Acceptance (`--speech`):** Ctrl+C makes the voice loop return, and `main.rs` then closes the session as it does after a quit phrase. A test sends the stop and asserts `ended_at` is set.
@@ -143,10 +148,10 @@ Commands are in the resume block.
 - **#467: at end of input the REPL prints no farewell line.** Only a quit word prints it.
 - **#467: `speech_loop::run` is now `pub(crate)`** and takes a third argument.
 - **#468: one streak for all three kinds of save.** A save that fails for one table only is masked by the others' successes (there is a `shortcut:` comment on the field).
-- **#468: the notice can show after the first exchange.** An exchange makes up to three analysis saves, so an unwritable store reaches the threshold faster than a failing subsystem does.
+- **#468: the notice can show after the second reply.** An exchange with concepts makes two or three analysis saves, so an unwritable store reaches the threshold faster than a failing subsystem does. The count is read straight after a reply, when that turn's saves are normally still to come.
 - **#468: the notice names only the analysis records.** The conversation and the learner model are not being saved either when the database is unwritable (#469).
-- **#468: no analysis result, no count.** If no analysis call produces a result, no save is attempted and the streak stays at 0 (#469).
-- **#468: the streak lives in the `DialogueManager`,** so it restarts with every session build. A resume keeps it.
+- **#468: no concepts, no notice** (#472). An exchange without concepts counts as one refused save and one good one, so the streak never reaches 3. That covers the stub backend, a failing extractor and plain small talk.
+- **#468: the streak lives in the `DialogueManager`,** so it restarts with every session build, resume included.
 - **#468: `Subsystem` has a fourth variant.** An exhaustive `match` on it outside this repo stops compiling; in the repo only `subsystem_failure_notice` matches on it.
 - **#468: nobody has seen the banner in the desktop app** with a database that refuses writes.
 
@@ -158,7 +163,7 @@ Commands are in the resume block.
 - **#462: the `debug` lines for dropped assessments** name the concept the model returned. That is child-conversation content in the log at `debug` level, like other `debug` lines.
 - **#463: nobody has run `--speech` with a microphone.** The voice path differs from the tested one only by the `eprintln!` loop in `DialogueResponder::respond`.
 - **#463: the lines print on stderr while the reply is being spoken or just after,** between the transcript lines on stdout. In a terminal they interleave.
-- **#463: a streak completed by the very last voice exchange was not printed.** Fixed by #467.
+- **#463: a streak completed by the very last voice exchange was not printed.** #467 fixes it.
 - **#464: nobody has watched it in a webview.** The logic ran under node with a fake DOM.
 - **#464: the rule assumes the session's last turn belongs to the row that was streaming at exit.** That holds because the dialogue manager records the child turn before the reply, so an unrecorded reply always leaves a child turn last.
 
@@ -177,7 +182,7 @@ Commands are in the resume block.
 - **#452: unparseable output and a call cut off at its timeout count as failures,** so a small model that never produces valid JSON, or one slower than `--classifier-timeout-ms`, raises the notice too. That is intended: it produced nothing usable. The text names those causes.
 - **#452: a slow classifier that used to be silently dropped every turn now shows the notice.** That is new, visible behaviour on a slow device. Raising `--classifier-timeout-ms` clears it.
 - **#452: the notice text is English-only and operator-facing,** like the other notices. For a single subsystem it still says "each one's server".
-- **#452: an extractor or comprehension call that never returns is not counted** (#457 item 1). Wrong-shape JSON is counted since #462, and a refused analysis save since #468.
+- **#452: an extractor or comprehension call that never returns is not counted** (#457 item 1). Wrong-shape JSON is counted since #462, and #468 counts a refused analysis save (but see #472).
 - **#452: the count restarts with every session build** (start, resume, settings restart, voice-mode start).
 - **#452: the comprehension classifier keeps its last streak** while the extractor returns nothing, because it is not called then.
 - **#452: the threshold (3) was chosen without the owner.** It is `consts::pedagogy::SUBSYSTEM_FAILURE_NOTICE_STREAK`.
@@ -203,7 +208,6 @@ Commands are in the resume block.
 - **#443: pills are not persisted** (item 6). The CLI `--speech` loop prints the note since #463.
 - **#443: subsystem calls never set the slot,** so a classifier call that fails over is not reported. #452 reports a subsystem only when its calls *fail*.
 - **#443: `GenerationParams` gained a non-serialised field.** Every full struct literal needed `secondary_served: None`; prefer `..Default::default()` in new code.
-- **#442: until #450 merges, local `llamacpp` builds on `main` need the workaround:** `cargo clean -p llama-cpp-sys-2`, then prefix the cargo command with `CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=ON`.
 
 ### From #434–#436 (merged)
 - **#434: other folders' caches still accumulate,** one per folder ever used (a few MB each), by owner choice. Only the legacy `<model>.db` is deleted.
@@ -220,10 +224,10 @@ Commands are in the resume block.
 - **#431: the pushed text now ends in `"\n\n"`.** Piper / Supertonic / macOS / `StubTts` trim phrases before synthesis and Android gets `trim()`ed text, so no engine sees the newlines. A future backend that synthesises `push_text` input verbatim must trim too.
 - **#432: the GUI toast says only "error".** The detail is in `gui.log` (`primer::speech` warn). The text session the voice build created stays in `state.session`, exactly as after a "bye" exit.
 - **#432: an `Err` now emits `Exit` before the join resolves.** `stop_voice_mode` still returns the `Err` if the user presses End voice mode afterwards; the frontend already left voice mode on the exit event.
-- **Neither PR has been heard on real audio** (item 2).
+- **Neither PR has been heard on real audio** (item 3).
 
 ### From #424–#427 (merged)
-- **None of #425–#427 has been heard on real audio.** All checks are mock/stub-driven (item 2).
+- **None of #425–#427 has been heard on real audio.** All checks are mock/stub-driven (item 3).
 - **#427: the hold is measured from the start of each LLM attempt** (just after STT finalize), not from the VAD `SpeechEnd`. With Whisper's finalize latency the effective silence before speech is a bit over 1.2 s.
 - **#427: a Stop mid-reply lets the ringbuf play out** (stage 4 would fix it). Stop is now checked before every phrase push, so no *further* phrase is synthesised.
 - **#427: `STREAM_TAIL_FLUSH_IDLE` is a heuristic.** A model that stalls >300 ms right after a `.` that isn't a sentence end ("3." before "14") gets a phrase break there; nothing is lost.
@@ -310,7 +314,7 @@ Commands are in the resume block.
 - **`load_jsonl` into a user-managed KB rewrites edited rows.** Those rows stay BM25-only (#389) until `primer-kb-load --reembed`.
 
 ### From #396 (merged)
-- **Manual first-run GUI check not run** (item 4 above). Progress is one event per 16-passage batch (~18 s apart on BGE-M3); the restart button's long text may wrap on a narrow modal; voice-mode rebuilds report nothing; the CLI prints only its one-line notice.
+- **Manual first-run GUI check not run** (item 8 above). Progress is one event per 16-passage batch (~18 s apart on BGE-M3); the restart button's long text may wrap on a narrow modal; voice-mode rebuilds report nothing; the CLI prints only its one-line notice.
 
 ### From #394 (merged)
 - **First-run cost is large:** ~106 s for BGE-M3 over 91 EN passages on an M-series Mac. The first `--language de` run pays again for its 66 passages. Weaker hardware will be slower. Android stays `--embedder-backend none` (#157), so no cache is built there.
@@ -455,7 +459,7 @@ Commands are in the resume block.
 
 ```bash
 cd /Users/hherb/src/primer && git status --short && git checkout main && git pull --ff-only && git log --oneline -8 && gh pr list --state open
-# Open at close: #467 (#465), #468 (#457 item 3, stacked on #467: merge #467 first), docs PR.
+# Open at close: #467 (#465), #468 (#457 item 3, stacked on #467: merge #467 first; known bug #472), docs PR.
 # After merge: gh issue view 465 --json state -q .state; gh pr view 468 --json mergeable,baseRefName   # 457 stays OPEN
 S=/private/tmp/primer-scratch; mkdir -p "$S"   # or the session's scratchpad dir
 
@@ -465,11 +469,11 @@ find crates -name '*.rs' -not -path '*/vendor/*' -not -name 'tests.rs' | xargs w
 for f in $(find crates -name '*.rs' -not -path '*/vendor/*' -not -name 'tests.rs' | xargs wc -l | awk '$1>500 && $2!="total"{print $2}'); do \
   awk '/#\[cfg\(test\)\]/{ln=NR} ln && NR==ln+1 && /^[[:space:]]*mod .*\{/{print FILENAME" inline mod @"NR}' "$f"; done
 
-# === #467 / #468 regression checks (the tests exist on main only after those PRs merge) ===
+# === #467 / #468 regression checks (the tests exist on main only after those PRs merge, so check that none says "0 passed") ===
 ~/.cargo/bin/cargo test -p primer-cli the_session_is_closed                                             # #467
-printf 'why is the sky blue\n' | PRIMER_SEED_DIR=/Users/hherb/src/primer/data/seed ./target/debug/primer --backend stub --embedder-backend none --session-db $S/s.db >/dev/null 2>&1; sqlite3 $S/s.db "select sum(ended_at is not null) from sessions"   # #467: expect 1 (build first: cargo build --bin primer)
+rm -f $S/s.db; printf 'why is the sky blue\n' | PRIMER_SEED_DIR=/Users/hherb/src/primer/data/seed ./target/debug/primer --backend stub --embedder-backend none --session-db $S/s.db >/dev/null 2>&1; sqlite3 $S/s.db "select sum(ended_at is not null) from sessions"   # #467: expect 1 (build first: cargo build --bin primer)
 ~/.cargo/bin/cargo test -p primer-pedagogy --lib keeps_refusing                                         # #468
-~/.cargo/bin/cargo test -p primer-engine --lib subsystem_failure_notice                                 # #468
+~/.cargo/bin/cargo test -p primer-engine --lib subsystem_failure_notice                                 # #468 (passes without it too; #468 adds the session-store wording)
 
 # === #461-#464 regression checks ===
 ~/.cargo/bin/cargo check --workspace --all-targets 2>&1 | grep -A2 'unused dependency'   # #461: expect empty
@@ -544,10 +548,11 @@ for spec in "-p primer-speech --features voice-loop,silero,whisper,piper,cpal,su
 ## Reporting back
 
 - **#467:** the command-line program only finished a conversation properly when the child typed "quit", "exit" or "bye". In voice mode, or when its input simply ended, the end time was not recorded and the notes about the last exchange could be lost. It now finishes the conversation in those cases too. Closes #465. Nobody has tried the voice-mode part with a microphone yet.
-- **#468:** if the file that stores a child's conversations cannot be written to, the background notes on engagement, topics and understanding were silently lost. The "keeps failing" notice now appears and says the session database is refusing saves. Part of #457; one part of that issue is still open. Nobody has seen the notice in the running desktop app yet.
+- **#468:** if the file that stores a child's conversations cannot be written to, the background notes on engagement, topics and understanding were silently lost. The "keeps failing" notice now says that the session database is refusing saves, but only when the exchanges contain topics to save (#472, to be fixed). Part of #457; one part of that issue is still open. Nobody has seen the notice in the running desktop app yet.
 - **Filed:**
   - **#469:** the new notice only mentions the background notes. When the file cannot be written to, the conversation itself is not saved either, and the notice does not say so.
   - **#470:** pressing Ctrl+C in the command-line program stops it at once, without finishing the conversation properly.
+  - **#472:** #468's notice never appears when the exchanges contain no topics, for example small talk or the built-in stub backend.
 - **Two questions for the owner:**
   - **#456:** when voice mode is turned on in the desktop app, should it continue the open conversation, or start a new one and clear the chat?
   - **#457:** a helper whose server accepts a call and never answers is never reported and slows every reply. Stopping that needs a time limit, which also limits how long a slow local model may take. Should the limit sit on the helper call or on the network request, and how long should it be?
