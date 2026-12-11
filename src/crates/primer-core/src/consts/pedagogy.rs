@@ -30,4 +30,12 @@ pub const DEFAULT_CONTEXT_WINDOW_TURNS_SMALL_CONTEXT: usize = 8;
 /// to three such saves, so an unwritable store reaches it within one or
 /// two exchanges.
 pub const SUBSYSTEM_FAILURE_NOTICE_STREAK: u32 = 3;
+
+/// How long one concept-extractor or comprehension-classifier call may run
+/// before it is cut off and counted as a failure (issue #457 item 1). Far
+/// past their blocking timeouts on purpose: the dialogue manager detaches a
+/// chain still running at its blocking timeout so a slow local model still
+/// persists its results. This only ends a call that never returns, which
+/// would otherwise leak one task per turn and never be reported.
+pub const SUBSYSTEM_CALL_TIMEOUT_MS: u64 = 60_000;
 const _: () = assert!(SUBSYSTEM_FAILURE_NOTICE_STREAK > 1);

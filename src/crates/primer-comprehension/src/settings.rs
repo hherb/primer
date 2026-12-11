@@ -24,6 +24,12 @@ pub struct ComprehensionSettings {
     /// applied to in-memory `LearnerModel.concepts.depth`. Above it
     /// (>=), `apply_comprehension` promotes depth via monotonic max.
     pub confidence_threshold: f32,
+    /// How long one backend call may run before it is cut off, logged and
+    /// counted as a failure (issue #457 item 1). Much longer than
+    /// `blocking_timeout`, so a slow call still completes after the
+    /// dialogue manager stops waiting for it; it only ends a call that
+    /// never returns.
+    pub call_timeout: Duration,
     pub generation_max_tokens: u32,
     pub generation_temperature: f32,
     pub generation_top_p: f32,
@@ -36,6 +42,9 @@ impl Default for ComprehensionSettings {
     fn default() -> Self {
         Self {
             blocking_timeout: Duration::from_millis(consts::DEFAULT_BLOCKING_TIMEOUT_MS),
+            call_timeout: Duration::from_millis(
+                primer_core::consts::pedagogy::SUBSYSTEM_CALL_TIMEOUT_MS,
+            ),
             max_output_chars: consts::DEFAULT_MAX_COMPREHENSION_OUTPUT_CHARS,
             max_concepts_per_call: consts::DEFAULT_MAX_CONCEPTS_PER_CALL,
             confidence_threshold: consts::DEFAULT_CONFIDENCE_THRESHOLD,
@@ -54,6 +63,7 @@ mod tests {
     #[test]
     fn defaults_match_consts() {
         let s = ComprehensionSettings::default();
+        assert!(s.call_timeout > s.blocking_timeout);
         assert_eq!(
             s.blocking_timeout,
             Duration::from_millis(consts::DEFAULT_BLOCKING_TIMEOUT_MS)
