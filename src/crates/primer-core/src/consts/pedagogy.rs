@@ -25,6 +25,9 @@ pub const DEFAULT_CONTEXT_WINDOW_TURNS_SMALL_CONTEXT: usize = 8;
 /// once per completed turn (the comprehension classifier only when concepts
 /// were extracted), so for the classifier and the extractor this is a
 /// number of turns. More than one, so a single transient failure stays
-/// log-only.
+/// log-only. Also how many saves of their results in a row the session
+/// store must refuse (`Subsystem::AnalysisStorage`); an exchange makes up
+/// to three such saves, so an unwritable store reaches it within one or
+/// two exchanges.
 pub const SUBSYSTEM_FAILURE_NOTICE_STREAK: u32 = 3;
 const _: () = assert!(SUBSYSTEM_FAILURE_NOTICE_STREAK > 1);

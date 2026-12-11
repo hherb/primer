@@ -41,7 +41,7 @@ impl OperatorNotes {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
@@ -100,7 +100,8 @@ mod tests {
         }
     }
 
-    fn dialogue_manager() -> DialogueManager {
+    /// A manager on in-memory stores, shared with the REPL test.
+    pub(crate) fn dialogue_manager() -> DialogueManager {
         let learner = primer_engine::create_learner_with_id(
             uuid::Uuid::new_v4(),
             "Tester",

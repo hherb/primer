@@ -261,4 +261,20 @@ fn subsystem_failure_notice_names_flags_and_settings_for_each_failing_subsystem(
         rest.find("engagement classifier") < rest.find("; the comprehension classifier"),
         "in the order given, joined by \"; \": {rest}"
     );
+
+    // A store that refuses the results (issue #457 item 3) gets a sentence
+    // of its own, alone or after the subsystems'.
+    let store = subsystem_failure_notice(&[Subsystem::AnalysisStorage]).unwrap();
+    assert!(
+        store.starts_with("The session database refused 3 or more saves in a row"),
+        "{store}"
+    );
+    assert!(!store.contains("No usable results"), "{store}");
+    let both = subsystem_failure_notice(&[Subsystem::ConceptExtractor, Subsystem::AnalysisStorage])
+        .unwrap();
+    assert!(
+        both.starts_with("No usable results")
+            && both.contains("the errors. The session database refused"),
+        "{both}"
+    );
 }

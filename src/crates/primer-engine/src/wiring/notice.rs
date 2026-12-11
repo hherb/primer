@@ -102,14 +102,12 @@ pub fn served_identity(
 /// `DialogueManager::failing_subsystems`. English-only: the same deliberate
 /// exception to the i18n discipline as [`BackendNotice`]'s `Display`
 /// (CLAUDE.md). It names both the CLI flags and the GUI Settings section
-/// of each subsystem (#341).
+/// of each subsystem (#341). `Subsystem::AnalysisStorage` gets a sentence
+/// of its own: the calls worked, the session store refused their results.
 pub fn subsystem_failure_notice(failing: &[Subsystem]) -> Option<String> {
-    if failing.is_empty() {
-        return None;
-    }
     let named: Vec<String> = failing
         .iter()
-        .map(|subsystem| {
+        .filter_map(|subsystem| {
             let (what, flag, section) = match subsystem {
                 Subsystem::EngagementClassifier => {
                     ("engagement classifier", "classifier", "Classifier")
@@ -118,17 +116,30 @@ pub fn subsystem_failure_notice(failing: &[Subsystem]) -> Option<String> {
                 Subsystem::ComprehensionClassifier => {
                     ("comprehension classifier", "comprehension", "Comprehension")
                 }
+                Subsystem::AnalysisStorage => return None,
             };
-            format!(
+            Some(format!(
                 "the {what} (`--{flag}-backend` / `--{flag}-model`, \
                  or Settings → {section} subsystem)"
-            )
+            ))
         })
         .collect();
-    Some(format!(
-        "No usable results for {SUBSYSTEM_FAILURE_NOTICE_STREAK} or more calls in a row from: \
-         {}. Check that each one's server is running and has its model, and that the model \
-         answers in time with valid JSON; the log has the errors.",
-        named.join("; ")
-    ))
+    let mut sentences = Vec::new();
+    if !named.is_empty() {
+        sentences.push(format!(
+            "No usable results for {SUBSYSTEM_FAILURE_NOTICE_STREAK} or more calls in a row \
+             from: {}. Check that each one's server is running and has its model, and that the \
+             model answers in time with valid JSON; the log has the errors.",
+            named.join("; ")
+        ));
+    }
+    if failing.contains(&Subsystem::AnalysisStorage) {
+        sentences.push(format!(
+            "The session database refused {SUBSYSTEM_FAILURE_NOTICE_STREAK} or more saves in a \
+             row, so engagement, concept and comprehension records are not being kept. Check \
+             that its file and folder are writable and the disk is not full; the log has the \
+             errors."
+        ));
+    }
+    (!sentences.is_empty()).then(|| sentences.join(" "))
 }

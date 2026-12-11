@@ -8,8 +8,18 @@ use std::sync::Arc;
 
 use primer_core::classifier::EngagementAssessment;
 use primer_core::conversation::{Speaker, Turn};
+use primer_core::subsystem::FailureStreak;
 
 use crate::dialogue_manager::{DialogueManager, ExtractionPart, PostResponseResult};
+
+/// Count one save of an analysis result into `streak`, and log a failure.
+/// The save stays soft: the result is still applied in memory.
+fn record_save(streak: &FailureStreak, what: &str, saved: primer_core::error::Result<()>) {
+    streak.call().ok = saved.is_ok();
+    if let Err(e) = saved {
+        tracing::warn!(error = ?e, "{what} failed");
+    }
+}
 
 impl DialogueManager {
     /// Step 6a. Spawn the engagement classifier on the just-completed
@@ -38,6 +48,7 @@ impl DialogueManager {
 
         let store = self.storage.clone();
         let classifier = Arc::clone(&self.classifier);
+        let save_streak = Arc::clone(&self.analysis_save_streak);
         let session_id = self.session.id;
 
         // Build owned copies of the context inputs — the spawned task
@@ -72,12 +83,11 @@ impl DialogueManager {
             };
             let outcome = match classifier.classify(ctx).await {
                 Ok(a) => {
-                    if let Some(store) = store
-                        && let Err(e) = store
+                    if let Some(store) = store {
+                        let saved = store
                             .save_classification(session_id, child_idx, &a, classifier.identifier())
-                            .await
-                    {
-                        tracing::warn!(error = ?e, "save_classification failed");
+                            .await;
+                        record_save(&save_streak, "save_classification", saved);
                     }
                     Some(a)
                 }
@@ -139,6 +149,7 @@ impl DialogueManager {
         let comprehension = Arc::clone(&self.comprehension);
         let comp_settings = self.comprehension_settings.clone();
         let store = self.storage.clone();
+        let save_streak = Arc::clone(&self.analysis_save_streak);
         let session_id = self.session.id;
         let comp_classifier_id = comprehension.identifier().to_string();
 
@@ -180,8 +191,8 @@ impl DialogueManager {
             let extract_ms = extract_start.elapsed().as_millis() as u64;
 
             // ── Step 2: Persist concepts ──
-            if let Some(ref store) = store
-                && let Err(e) = store
+            if let Some(ref store) = store {
+                let saved = store
                     .update_exchange_concepts(
                         session_id,
                         child_idx,
@@ -189,9 +200,8 @@ impl DialogueManager {
                         primer_idx,
                         &extraction.primer_concepts,
                     )
-                    .await
-            {
-                tracing::warn!(error = ?e, "update_exchange_concepts failed");
+                    .await;
+                record_save(&save_streak, "update_exchange_concepts", saved);
             }
 
             // ── Step 3: Build candidate concepts (child ∪ primer, dedup, capped) ──
@@ -241,16 +251,16 @@ impl DialogueManager {
             // ── Step 5: Persist comprehensions ──
             if !comp_result.assessments.is_empty()
                 && let Some(ref store) = store
-                && let Err(e) = store
+            {
+                let saved = store
                     .save_comprehensions(
                         session_id,
                         primer_idx,
                         &comp_result.assessments,
                         &comp_classifier_id,
                     )
-                    .await
-            {
-                tracing::warn!(error = ?e, "save_comprehensions failed");
+                    .await;
+                record_save(&save_streak, "save_comprehensions", saved);
             }
 
             let work_ms = task_start.elapsed().as_millis() as u64;
