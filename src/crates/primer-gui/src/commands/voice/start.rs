@@ -40,6 +40,10 @@ pub async fn start_voice_mode<R: tauri::Runtime>(
 ) -> Result<SessionInfo, StartVoiceModeError> {
     use primer_core::i18n::Locale;
 
+    // The session to continue in voice mode (issue #456). Copied before
+    // step 0, because stopping a running voice loop drops its session.
+    let open_session = crate::commands::session::open_session_copy(&state).await;
+
     // 0. Stop any already-active voice loop, so its mic pipeline is gone
     //    before step 2 starts a new one. A no-op without a running loop,
     //    so a text session and the sticky toggle are untouched; with one,
@@ -111,6 +115,7 @@ pub async fn start_voice_mode<R: tauri::Runtime>(
     let active_session = crate::wiring::build_active_session(&state.home, &cfg)
         .await
         .map_err(StartVoiceModeError::from)?;
+    crate::commands::session::continue_open_session(&active_session, open_session).await;
 
     // 5. Construct the responder + observer + spawn the loop.
     let dm_arc = Arc::clone(&active_session.dialogue_manager);
@@ -158,20 +163,21 @@ pub async fn start_voice_mode<R: tauri::Runtime>(
 
     // 6. Build SessionInfo from the active session, then move both the
     //    active session (into state.session) and the loop handle (into
-    //    state.voice). Acquire the snapshot lock once and read all four
+    //    state.voice). Acquire the snapshot lock once and read all five
     //    fields under it — re-locking per field would interleave reads
     //    against any concurrent snapshot mutation.
-    let learner = {
+    let (session_id, learner) = {
         let snap = active_session.snapshot.lock().await;
-        crate::types::LearnerSummary {
+        let learner = crate::types::LearnerSummary {
             id: snap.learner_id,
             name: snap.learner_name.clone(),
             age: snap.learner_age,
             concept_count: snap.concept_count,
-        }
+        };
+        (snap.session_id, learner)
     };
     let info = SessionInfo {
-        session_id: None,
+        session_id,
         learner,
         backend_kind: active_session.backend_name.clone(),
         main_model: active_session.main_model.clone(),

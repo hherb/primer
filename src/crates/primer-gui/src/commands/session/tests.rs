@@ -1164,3 +1164,50 @@ async fn resume_session_emits_kb_embedding_progress() {
     assert!(first["total"].as_u64().unwrap() > 0);
     assert_eq!(last["done"], last["total"], "{seen:?}");
 }
+
+// ─── Issue #456: voice mode continues the open session ──────────
+
+/// Models `start_voice_mode`: take the open session, close it, rebuild the
+/// stack, continue it. The rebuilt dialogue manager must hold the same
+/// session with its turns, on disk and under `no_persist`.
+#[tokio::test]
+async fn a_rebuilt_stack_continues_the_open_session() {
+    for no_persist in [false, true] {
+        let home = TempDir::new().unwrap();
+        let mut cfg = stub_config_with_persistence(home.path());
+        if no_persist {
+            cfg.persistence.session_db = None;
+            cfg.persistence.no_persist = true;
+        }
+        let state = AppState::new(home.path().to_path_buf(), cfg.clone());
+        let first = build_active_session(home.path(), &cfg).await.unwrap();
+        let payload = run_turn(&first.dialogue_manager, "why is the sky blue?", |_, _| {})
+            .await
+            .unwrap();
+        *state.session.lock().await = Some(first);
+
+        let open = open_session_copy(&state).await.expect("a session is open");
+        close_session_inner(&state).await.unwrap();
+        let rebuilt = build_active_session(home.path(), &cfg).await.unwrap();
+        continue_session(&rebuilt, open).await.unwrap();
+
+        let dm = rebuilt.dialogue_manager.lock().await;
+        assert_eq!(dm.session.id, payload.session_id, "no_persist={no_persist}");
+        assert_eq!(dm.session.turns.len(), 2, "no_persist={no_persist}");
+        assert!(dm.session.ended_at.is_none(), "no_persist={no_persist}");
+        drop(dm);
+        assert_eq!(
+            rebuilt.snapshot.lock().await.session_id,
+            Some(payload.session_id),
+            "the snapshot reports the continued session"
+        );
+    }
+}
+
+#[tokio::test]
+async fn there_is_no_session_to_continue_when_none_is_open() {
+    let home = TempDir::new().unwrap();
+    let cfg = stub_config_with_persistence(home.path());
+    let state = AppState::new(home.path().to_path_buf(), cfg);
+    assert!(open_session_copy(&state).await.is_none());
+}

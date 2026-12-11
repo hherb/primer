@@ -238,6 +238,61 @@ pub(crate) async fn close_session_inner(state: &AppState) -> Result<(), String> 
     Ok(())
 }
 
+/// A copy of the open session, if any, to continue in a rebuilt stack
+/// (issue #456). Taken before the close, which may drop the session.
+#[cfg(any(feature = "speech", feature = "android-native", test))]
+pub(crate) async fn open_session_copy(
+    state: &AppState,
+) -> Option<primer_core::conversation::Session> {
+    let guard = state.session.lock().await;
+    let active = guard.as_ref()?;
+    let session = active.dialogue_manager.lock().await.session.clone();
+    Some(session)
+}
+
+/// Continue `previous` in `active`, in place of the session the build
+/// minted (issue #456): the stored copy, which the close brought up to
+/// date, or `previous` itself when nothing was stored (`no_persist`). The
+/// same `resume_session` path as the picker's resume.
+#[cfg(any(feature = "speech", feature = "android-native", test))]
+pub(crate) async fn continue_session(
+    active: &ActiveSession,
+    previous: primer_core::conversation::Session,
+) -> Result<(), String> {
+    let stored = match active.session_store.load_session(previous.id).await {
+        Ok(stored) => stored,
+        Err(e) => {
+            tracing::warn!("loading the session to continue failed, using the open copy: {e}");
+            None
+        }
+    };
+    active
+        .dialogue_manager
+        .lock()
+        .await
+        .resume_session(stored.unwrap_or(previous))
+        .await
+        .map_err(|e| format!("resume_session failed: {e}"))?;
+    super::refresh_snapshot(&active.dialogue_manager, &active.snapshot).await;
+    Ok(())
+}
+
+/// [`continue_session`] for a voice-mode start, when a session was open.
+/// A failure is logged and voice mode starts on the fresh session: losing
+/// the context is better than losing voice mode, and the frontend's
+/// turn-index resync then detaches the old bubbles.
+#[cfg(any(feature = "speech", feature = "android-native"))]
+pub(crate) async fn continue_open_session(
+    active: &ActiveSession,
+    open: Option<primer_core::conversation::Session>,
+) {
+    if let Some(open) = open
+        && let Err(e) = continue_session(active, open).await
+    {
+        tracing::warn!("voice mode starts a new session: {e}");
+    }
+}
+
 /// Tear down both the active voice loop (if any) and the active text
 /// session (if any) before switching to a new session. On non-speech
 /// builds the voice teardown is a compile-time no-op (the
