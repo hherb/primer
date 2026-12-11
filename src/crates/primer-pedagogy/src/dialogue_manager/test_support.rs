@@ -526,6 +526,9 @@ pub(super) fn finished(finish_reason: primer_core::inference::FinishReason) -> T
 /// extractor / comprehension tests can assert on what landed.
 pub(super) struct ConceptCapturingStore {
     inner: CountingStore,
+    /// While set, the three analysis saves (`save_classification`,
+    /// `update_exchange_concepts`, `save_comprehensions`) fail.
+    refuse_analysis_saves: std::sync::atomic::AtomicBool,
     captures: Mutex<Vec<(usize, Vec<String>)>>,
     comprehensions: Mutex<
         Vec<(
@@ -540,9 +543,24 @@ impl ConceptCapturingStore {
     pub(super) fn new() -> Self {
         Self {
             inner: CountingStore::new(),
+            refuse_analysis_saves: Default::default(),
             captures: Mutex::new(vec![]),
             comprehensions: Mutex::new(vec![]),
         }
+    }
+    pub(super) fn refuse_analysis_saves(&self, refuse: bool) {
+        self.refuse_analysis_saves
+            .store(refuse, std::sync::atomic::Ordering::Relaxed);
+    }
+    /// The error an unwritable store gives, while refusing.
+    fn analysis_save(&self) -> Result<()> {
+        if self
+            .refuse_analysis_saves
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err(primer_core::error::PrimerError::Storage("read-only".into()));
+        }
+        Ok(())
     }
     pub(super) fn captured(&self) -> Vec<(usize, Vec<String>)> {
         self.captures.lock().unwrap().clone()
@@ -584,6 +602,7 @@ impl primer_core::storage::SessionStore for ConceptCapturingStore {
         assessment: &primer_core::classifier::EngagementAssessment,
         classifier_identifier: &str,
     ) -> Result<()> {
+        self.analysis_save()?;
         self.inner
             .save_classification(session_id, turn_index, assessment, classifier_identifier)
             .await
@@ -625,6 +644,7 @@ impl primer_core::storage::SessionStore for ConceptCapturingStore {
         primer_turn_index: usize,
         primer_concepts: &[String],
     ) -> Result<()> {
+        self.analysis_save()?;
         // Mirror the storage impl: push only the speaker(s) that
         // actually have concepts, so tests that scripted an
         // empty-on-one-side extraction don't see a phantom capture.
@@ -645,6 +665,7 @@ impl primer_core::storage::SessionStore for ConceptCapturingStore {
         assessments: &[primer_core::comprehension::ComprehensionAssessment],
         classifier_identifier: &str,
     ) -> Result<()> {
+        self.analysis_save()?;
         self.comprehensions.lock().unwrap().push((
             primer_turn_index,
             assessments.to_vec(),
