@@ -483,3 +483,43 @@ fn depth_names_match_without_regard_to_case() {
     );
     assert_eq!(depth_from_name("Guru"), None);
 }
+
+/// Accepts every call and never answers.
+struct HangingBackend;
+
+#[async_trait::async_trait]
+impl InferenceBackend for HangingBackend {
+    fn name(&self) -> &str {
+        "hanging"
+    }
+    async fn is_available(&self) -> bool {
+        true
+    }
+    async fn generate_stream(
+        &self,
+        _prompt: &Prompt,
+        _params: &GenerationParams,
+    ) -> primer_core::error::Result<TokenStream> {
+        std::future::pending().await
+    }
+}
+
+/// Issue #457 item 1: a call that never returns is cut off at its
+/// `call_timeout` and counted, instead of hanging on unnoticed.
+#[tokio::test]
+async fn a_call_that_never_returns_is_cut_off_and_counted() {
+    let settings = ComprehensionSettings {
+        call_timeout: std::time::Duration::from_millis(10),
+        ..ComprehensionSettings::default()
+    };
+    let classifier =
+        LlmComprehensionClassifier::new(Arc::new(HangingBackend), "m".into(), settings);
+    let (child, primer) = (turn(Speaker::Child, "?"), turn(Speaker::Primer, "?"));
+    let candidates = vec!["gravity".to_string()];
+    let result = classifier
+        .classify(ctx(&child, &primer, &candidates))
+        .await
+        .unwrap();
+    assert!(result.assessments.is_empty());
+    assert_eq!(classifier.consecutive_failures(), 1);
+}

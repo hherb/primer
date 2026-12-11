@@ -28,6 +28,12 @@ pub struct ExtractorSettings {
     /// pathological "concept = full sentence" outputs from a
     /// misbehaving LLM. Generous enough for real noun phrases.
     pub per_concept_chars: usize,
+    /// How long one backend call may run before it is cut off, logged and
+    /// counted as a failure (issue #457 item 1). Much longer than
+    /// `blocking_timeout`, so a slow call still completes after the
+    /// dialogue manager stops waiting for it; it only ends a call that
+    /// never returns.
+    pub call_timeout: Duration,
     pub generation_max_tokens: u32,
     pub generation_temperature: f32,
     pub generation_top_p: f32,
@@ -37,6 +43,9 @@ impl Default for ExtractorSettings {
     fn default() -> Self {
         Self {
             blocking_timeout: Duration::from_millis(consts::DEFAULT_BLOCKING_TIMEOUT_MS),
+            call_timeout: Duration::from_millis(
+                primer_core::consts::pedagogy::SUBSYSTEM_CALL_TIMEOUT_MS,
+            ),
             recent_context_turns: consts::DEFAULT_RECENT_CONTEXT_TURNS,
             max_output_chars: consts::DEFAULT_MAX_EXTRACTOR_OUTPUT_CHARS,
             max_concepts_per_speaker: consts::DEFAULT_MAX_CONCEPTS_PER_SPEAKER,
@@ -55,6 +64,7 @@ mod tests {
     #[test]
     fn defaults_match_consts() {
         let s = ExtractorSettings::default();
+        assert!(s.call_timeout > s.blocking_timeout);
         assert_eq!(
             s.blocking_timeout,
             Duration::from_millis(consts::DEFAULT_BLOCKING_TIMEOUT_MS)

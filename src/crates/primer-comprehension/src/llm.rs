@@ -73,9 +73,15 @@ impl ComprehensionClassifier for LlmComprehensionClassifier {
             max_retry_attempts: None,
             secondary_served: None,
         };
-        let raw = match self.backend.generate(&prompt, &params).await {
-            Ok(r) => r,
-            Err(e) => {
+        let call_timeout = self.settings.call_timeout;
+        let reply = tokio::time::timeout(call_timeout, self.backend.generate(&prompt, &params));
+        let raw = match reply.await {
+            Ok(Ok(r)) => r,
+            Err(_) => {
+                warn!(classifier = %self.identifier, ?call_timeout, "comprehension backend call timed out");
+                return Ok(ComprehensionResult::empty());
+            }
+            Ok(Err(e)) => {
                 warn!(classifier = %self.identifier, error = ?e, "comprehension backend call failed");
                 return Ok(ComprehensionResult::empty());
             }
