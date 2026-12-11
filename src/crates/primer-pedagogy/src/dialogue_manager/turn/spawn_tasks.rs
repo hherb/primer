@@ -48,7 +48,7 @@ impl DialogueManager {
 
         let store = self.storage.clone();
         let classifier = Arc::clone(&self.classifier);
-        let save_streak = Arc::clone(&self.analysis_save_streak);
+        let save_streak = Arc::clone(&self.save_streak);
         let session_id = self.session.id;
 
         // Build owned copies of the context inputs — the spawned task
@@ -149,7 +149,7 @@ impl DialogueManager {
         let comprehension = Arc::clone(&self.comprehension);
         let comp_settings = self.comprehension_settings.clone();
         let store = self.storage.clone();
-        let save_streak = Arc::clone(&self.analysis_save_streak);
+        let save_streak = Arc::clone(&self.save_streak);
         let session_id = self.session.id;
         let comp_classifier_id = comprehension.identifier().to_string();
 

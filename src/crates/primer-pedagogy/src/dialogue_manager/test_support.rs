@@ -343,13 +343,20 @@ impl primer_core::storage::SessionStore for CountingStore {
 /// the per-turn save site fires (or doesn't) per the dirty-flag policy.
 pub(super) struct CountingLearnerStore {
     saves: Mutex<u32>,
+    /// While set, `save_learner` fails (an unwritable database).
+    refuse_saves: std::sync::atomic::AtomicBool,
 }
 
 impl CountingLearnerStore {
     pub(super) fn new() -> Self {
         Self {
             saves: Mutex::new(0),
+            refuse_saves: Default::default(),
         }
+    }
+    pub(super) fn refuse_saves(&self, refuse: bool) {
+        self.refuse_saves
+            .store(refuse, std::sync::atomic::Ordering::Relaxed);
     }
     pub(super) fn save_count(&self) -> u32 {
         *self.saves.lock().unwrap()
@@ -359,6 +366,9 @@ impl CountingLearnerStore {
 #[async_trait]
 impl primer_core::storage::LearnerStore for CountingLearnerStore {
     async fn save_learner(&self, _learner: &LearnerModel) -> Result<()> {
+        if self.refuse_saves.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(primer_core::error::PrimerError::Storage("read-only".into()));
+        }
         *self.saves.lock().unwrap() += 1;
         Ok(())
     }
@@ -526,9 +536,10 @@ pub(super) fn finished(finish_reason: primer_core::inference::FinishReason) -> T
 /// extractor / comprehension tests can assert on what landed.
 pub(super) struct ConceptCapturingStore {
     inner: CountingStore,
-    /// While set, the three analysis saves (`save_classification`,
-    /// `update_exchange_concepts`, `save_comprehensions`) fail.
-    refuse_analysis_saves: std::sync::atomic::AtomicBool,
+    /// While set, every save the dialogue manager counts fails:
+    /// `save_session` and the three analysis saves (`save_classification`,
+    /// `update_exchange_concepts`, `save_comprehensions`).
+    refuse_saves: std::sync::atomic::AtomicBool,
     captures: Mutex<Vec<(usize, Vec<String>)>>,
     comprehensions: Mutex<
         Vec<(
@@ -543,21 +554,18 @@ impl ConceptCapturingStore {
     pub(super) fn new() -> Self {
         Self {
             inner: CountingStore::new(),
-            refuse_analysis_saves: Default::default(),
+            refuse_saves: Default::default(),
             captures: Mutex::new(vec![]),
             comprehensions: Mutex::new(vec![]),
         }
     }
-    pub(super) fn refuse_analysis_saves(&self, refuse: bool) {
-        self.refuse_analysis_saves
+    pub(super) fn refuse_saves(&self, refuse: bool) {
+        self.refuse_saves
             .store(refuse, std::sync::atomic::Ordering::Relaxed);
     }
     /// The error an unwritable store gives, while refusing.
-    fn analysis_save(&self) -> Result<()> {
-        if self
-            .refuse_analysis_saves
-            .load(std::sync::atomic::Ordering::Relaxed)
-        {
+    fn refusable_save(&self) -> Result<()> {
+        if self.refuse_saves.load(std::sync::atomic::Ordering::Relaxed) {
             return Err(primer_core::error::PrimerError::Storage("read-only".into()));
         }
         Ok(())
@@ -579,6 +587,7 @@ impl ConceptCapturingStore {
 #[async_trait]
 impl primer_core::storage::SessionStore for ConceptCapturingStore {
     async fn save_session(&self, session: &Session) -> Result<()> {
+        self.refusable_save()?;
         self.inner.save_session(session).await
     }
     async fn load_session(&self, id: uuid::Uuid) -> Result<Option<Session>> {
@@ -602,7 +611,7 @@ impl primer_core::storage::SessionStore for ConceptCapturingStore {
         assessment: &primer_core::classifier::EngagementAssessment,
         classifier_identifier: &str,
     ) -> Result<()> {
-        self.analysis_save()?;
+        self.refusable_save()?;
         self.inner
             .save_classification(session_id, turn_index, assessment, classifier_identifier)
             .await
@@ -649,7 +658,7 @@ impl primer_core::storage::SessionStore for ConceptCapturingStore {
         if child_concepts.is_empty() && primer_concepts.is_empty() {
             return Ok(());
         }
-        self.analysis_save()?;
+        self.refusable_save()?;
         // Mirror the storage impl: push only the speaker(s) that
         // actually have concepts, so tests that scripted an
         // empty-on-one-side extraction don't see a phantom capture.
@@ -670,7 +679,7 @@ impl primer_core::storage::SessionStore for ConceptCapturingStore {
         assessments: &[primer_core::comprehension::ComprehensionAssessment],
         classifier_identifier: &str,
     ) -> Result<()> {
-        self.analysis_save()?;
+        self.refusable_save()?;
         self.comprehensions.lock().unwrap().push((
             primer_turn_index,
             assessments.to_vec(),

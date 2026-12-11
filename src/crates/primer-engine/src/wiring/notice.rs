@@ -102,8 +102,9 @@ pub fn served_identity(
 /// `DialogueManager::failing_subsystems`. English-only: the same deliberate
 /// exception to the i18n discipline as [`BackendNotice`]'s `Display`
 /// (CLAUDE.md). It names both the CLI flags and the GUI Settings section
-/// of each subsystem (#341). `Subsystem::AnalysisStorage` gets a sentence
-/// of its own: the calls worked, the session store refused their results.
+/// of each subsystem (#341). `Subsystem::SessionStorage` gets a sentence
+/// of its own: the session database refused to save the conversation or
+/// its analysis results.
 pub fn subsystem_failure_notice(failing: &[Subsystem]) -> Option<String> {
     let named: Vec<String> = failing
         .iter()
@@ -116,7 +117,7 @@ pub fn subsystem_failure_notice(failing: &[Subsystem]) -> Option<String> {
                 Subsystem::ComprehensionClassifier => {
                     ("comprehension classifier", "comprehension", "Comprehension")
                 }
-                Subsystem::AnalysisStorage => return None,
+                Subsystem::SessionStorage => return None,
             };
             Some(format!(
                 "the {what} (`--{flag}-backend` / `--{flag}-model`, \
@@ -133,10 +134,11 @@ pub fn subsystem_failure_notice(failing: &[Subsystem]) -> Option<String> {
             named.join("; ")
         ));
     }
-    if failing.contains(&Subsystem::AnalysisStorage) {
+    if failing.contains(&Subsystem::SessionStorage) {
         sentences.push(format!(
             "The session database refused {SUBSYSTEM_FAILURE_NOTICE_STREAK} or more saves in a \
-             row, so engagement, concept and comprehension records are not being kept. Check \
+             row, so the conversation, the learner model and the engagement, concept and \
+             comprehension records are not being kept. Check \
              that its file and folder are writable and the disk is not full; the log has the \
              errors."
         ));

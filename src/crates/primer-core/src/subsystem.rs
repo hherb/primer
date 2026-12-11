@@ -16,10 +16,11 @@ pub enum Subsystem {
     EngagementClassifier,
     ConceptExtractor,
     ComprehensionClassifier,
-    /// Not a subsystem of its own: the session store, when it keeps
-    /// refusing to save what the three above produced (issue #457 item 3).
-    /// The dialogue manager owns this streak, because the saves are its.
-    AnalysisStorage,
+    /// Not a subsystem of its own: the session (and learner) store, when
+    /// it keeps refusing saves: of the turns and the learner model (issue
+    /// #469), or of what the three above produced (issue #457 item 3). The
+    /// dialogue manager owns this streak, because the saves are its.
+    SessionStorage,
 }
 
 /// How many calls in a row a soft-failing subsystem has failed.

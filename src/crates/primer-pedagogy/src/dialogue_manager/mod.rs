@@ -130,13 +130,14 @@ pub struct DialogueManager {
     classifier: Arc<dyn EngagementClassifier>,
     /// Tunable parameters for the classifier (thresholds, timeouts, etc.).
     classifier_settings: ClassifierSettings,
-    /// How many saves of analysis results in a row the session store has
-    /// refused (issue #457 item 3). Shared with the background tasks, which
-    /// make those saves.
-    // shortcut: one streak for all three kinds of save, so a save that
-    // fails for one table only is masked by the others' successes; split
-    // it per kind if that ever happens.
-    analysis_save_streak: Arc<primer_core::subsystem::FailureStreak>,
+    /// How many saves in a row the stores have refused: the per-turn
+    /// session and learner saves (issue #469) and the three saves of
+    /// analysis results (issue #457 item 3). Shared with the background
+    /// tasks, which make the analysis saves.
+    // shortcut: one streak for every kind of save, so a save that fails
+    // for one table only is masked by the others' successes; split it per
+    // kind if that ever happens.
+    save_streak: Arc<primer_core::subsystem::FailureStreak>,
     /// Handle to the in-flight classifier task spawned after the previous
     /// turn. `None` when no task is running.
     classify_task: Option<JoinHandle<Option<EngagementAssessment>>>,
