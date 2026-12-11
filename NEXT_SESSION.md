@@ -1,7 +1,7 @@
 # Primer — Next Session Brief
 
 **Audience:** future Claude Code session continuing work on this repo.
-**Last updated:** 2026-12-12 (UTC).
+**Last updated:** 2026-12-11 (UTC).
 
 **Open PRs (merge in this order):**
 1. **#473** (`fix/concept-save-streak-472`, against `main`): closes #472.
