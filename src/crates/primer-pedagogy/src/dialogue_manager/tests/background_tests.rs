@@ -923,11 +923,11 @@ async fn a_classifier_call_cut_off_at_its_timeout_counts_as_a_failure() {
     );
 }
 
-/// Issue #457 item 3: every call succeeds, but the session store refuses
-/// the results. Nothing reaches disk, so it must be reported; one good save
-/// ends the streak.
+/// Issues #457 item 3 and #469: every call succeeds, but the session store
+/// refuses every save, the turns' and the analysis results'. Nothing
+/// reaches disk, so it must be reported; one good save ends the streak.
 #[tokio::test]
-async fn analysis_saves_the_store_keeps_refusing_are_reported() {
+async fn saves_the_store_keeps_refusing_are_reported() {
     let store = Arc::new(ConceptCapturingStore::new());
     let mut dm = DialogueManager::new(
         test_learner(),
@@ -941,18 +941,54 @@ async fn analysis_saves_the_store_keeps_refusing_are_reported() {
         PedagogyConfig::default(),
     );
 
-    store.refuse_analysis_saves(true);
+    store.refuse_saves(true);
     assert_eq!(dm.failing_subsystems(), vec![]);
-    // Each exchange makes at least one such save, so this many exchanges
-    // reach the streak.
-    for _ in 0..SUBSYSTEM_FAILURE_NOTICE_STREAK {
+    // An exchange here makes two refused saves: its session save and its
+    // classification (the stub extractor finds no concepts, so nothing
+    // else). Two exchanges pass the streak; the analysis saves alone
+    // would not.
+    for _ in 0..2 {
         dm.respond_to_streaming("why?", |_| {}).await.unwrap();
         dm.await_pending_background().await;
     }
-    assert_eq!(dm.failing_subsystems(), vec![Subsystem::AnalysisStorage]);
+    assert_eq!(dm.failing_subsystems(), vec![Subsystem::SessionStorage]);
 
-    store.refuse_analysis_saves(false);
+    store.refuse_saves(false);
     dm.respond_to_streaming("why?", |_| {}).await.unwrap();
     dm.await_pending_background().await;
     assert_eq!(dm.failing_subsystems(), vec![]);
+}
+
+/// Issue #469: with no session store there is no analysis save at all, so
+/// only the learner store's refusals can raise the notice.
+#[tokio::test]
+async fn learner_saves_the_store_keeps_refusing_are_reported() {
+    let learner_store = Arc::new(CountingLearnerStore::new());
+    let mut dm = DialogueManager::new(
+        test_learner(),
+        Arc::new(RepeatingBackend),
+        Arc::new(EmptyKnowledge),
+        DialogueManagerStores {
+            session: None,
+            learner: Some(learner_store.clone() as Arc<dyn primer_core::storage::LearnerStore>),
+        },
+        default_subsystems(),
+        PedagogyConfig::default(),
+    );
+
+    learner_store.refuse_saves(true);
+    // The first short answer changes the engagement state, which makes the
+    // learner model dirty; a refused save keeps it dirty, so every later
+    // turn tries again.
+    for _ in 0..SUBSYSTEM_FAILURE_NOTICE_STREAK {
+        dm.respond_to_streaming("ok", |_| {}).await.unwrap();
+        dm.await_pending_background().await;
+    }
+    assert_eq!(dm.failing_subsystems(), vec![Subsystem::SessionStorage]);
+
+    learner_store.refuse_saves(false);
+    dm.respond_to_streaming("ok", |_| {}).await.unwrap();
+    dm.await_pending_background().await;
+    assert_eq!(dm.failing_subsystems(), vec![]);
+    assert!(learner_store.save_count() >= 1);
 }
