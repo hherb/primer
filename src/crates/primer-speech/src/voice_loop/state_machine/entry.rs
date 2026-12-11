@@ -69,10 +69,38 @@ pub async fn run_loop_borrowed<'r, O: LoopObserver>(
     is_speaking: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     observer: O,
 ) -> Result<Vec<String>> {
-    // No external stop / cancel channels — tests don't need them.
-    // Construct never-firing receivers so the inner function's
-    // `tokio::select!` arm on them is harmless.
+    // No external stop: a receiver whose sender is kept alive never fires.
     let (_stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    run_loop_borrowed_until(
+        backends,
+        events,
+        responder,
+        on_committed_audio,
+        wait_for_speaker_drain,
+        verbose,
+        is_speaking,
+        observer,
+        stop_rx,
+    )
+    .await
+}
+
+/// [`run_loop_borrowed`] that also returns when `stop` fires, or when its
+/// sender is dropped: the CLI sends it on Ctrl+C (issue #470), so the
+/// caller can close the session.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_loop_borrowed_until<'r, O: LoopObserver>(
+    backends: LoopBackends,
+    events: tokio::sync::mpsc::Receiver<primer_core::speech::VadEvent>,
+    responder: Box<dyn Responder + 'r>,
+    on_committed_audio: Box<dyn FnMut(Vec<f32>) + Send>,
+    wait_for_speaker_drain: Option<DrainHook>,
+    verbose: bool,
+    is_speaking: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    observer: O,
+    stop: tokio::sync::oneshot::Receiver<()>,
+) -> Result<Vec<String>> {
+    // No cancel-response channel: nothing on this path sends one.
     let (_cancel_tx, cancel_rx) = tokio::sync::mpsc::channel::<()>(8);
     run_loop_inner(
         backends,
@@ -83,7 +111,7 @@ pub async fn run_loop_borrowed<'r, O: LoopObserver>(
         verbose,
         is_speaking,
         observer,
-        stop_rx,
+        stop,
         cancel_rx,
     )
     .await
