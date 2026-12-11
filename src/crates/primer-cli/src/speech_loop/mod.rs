@@ -93,8 +93,14 @@ pub struct SpeechLoopConfig {
 /// and calls [`primer_speech::voice_loop::run_loop_borrowed`] (the
 /// borrowed-`&mut DialogueManager` variant; the CLI owns the DM
 /// directly so no Arc<Mutex<>> is needed here).
+///
+/// It does not close the session: the caller does, after this returns.
 #[cfg(feature = "speech")]
-pub async fn run(cfg: SpeechLoopConfig, dialogue: &mut DialogueManager) -> Result<()> {
+pub(crate) async fn run(
+    cfg: SpeechLoopConfig,
+    dialogue: &mut DialogueManager,
+    notes: &mut crate::operator_notes::OperatorNotes,
+) -> Result<()> {
     // macOS-native (26) build keeps AVSpeech (D2): construct the native TTS
     // via build_tts and call the native builder directly (SpeechLoopConfig
     // has no whisper_model field on this build, so we can't route through
@@ -182,10 +188,7 @@ pub async fn run(cfg: SpeechLoopConfig, dialogue: &mut DialogueManager) -> Resul
 
     // Wire DialogueManager via the borrowed-Responder adapter.
     let responder: Box<dyn primer_speech::voice_loop::Responder + '_> =
-        Box::new(dialogue_responder::DialogueResponder {
-            dialogue,
-            notes: Default::default(),
-        });
+        Box::new(dialogue_responder::DialogueResponder { dialogue, notes });
 
     let observer = StdoutObserver::new(cfg.verbose);
 

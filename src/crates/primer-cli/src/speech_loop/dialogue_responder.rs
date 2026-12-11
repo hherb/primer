@@ -17,7 +17,9 @@ pub struct DialogueResponder<'b> {
     pub(super) dialogue: &'b mut primer_pedagogy::DialogueManager,
     /// The served-by note and the failing-subsystems warning, printed on
     /// stderr after a reply exactly as the text REPL does (issue #458).
-    pub(super) notes: crate::operator_notes::OperatorNotes,
+    /// Borrowed, so the caller can check once more after it closes the
+    /// session (issue #465).
+    pub(super) notes: &'b mut crate::operator_notes::OperatorNotes,
 }
 
 impl<'b> Responder for DialogueResponder<'b> {
