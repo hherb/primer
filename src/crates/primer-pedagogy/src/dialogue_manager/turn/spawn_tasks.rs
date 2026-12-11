@@ -191,7 +191,12 @@ impl DialogueManager {
             let extract_ms = extract_start.elapsed().as_millis() as u64;
 
             // ── Step 2: Persist concepts ──
-            if let Some(ref store) = store {
+            // Skipped with nothing to save: the store would return `Ok`
+            // untouched, and counting that as a good save would end the
+            // streak on every concept-less exchange (issue #472).
+            let has_concepts =
+                !extraction.child_concepts.is_empty() || !extraction.primer_concepts.is_empty();
+            if has_concepts && let Some(ref store) = store {
                 let saved = store
                     .update_exchange_concepts(
                         session_id,
