@@ -5,7 +5,7 @@
 //! helpers (or `build_tts` + the macOS-native builder on those builds),
 //! instantiates a [`StdoutObserver`] that preserves the existing CLI
 //! print formatting, and calls
-//! `primer_speech::voice_loop::run_loop_borrowed` (the
+//! `primer_speech::voice_loop::run_loop_borrowed_until` (the
 //! borrowed-`&mut DialogueManager` variant; the CLI owns the DM directly
 //! so no Arc<Mutex<>> is needed here).
 //!
@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use primer_core::error::Result;
 use primer_pedagogy::DialogueManager;
-use primer_speech::voice_loop::run_loop_borrowed;
+use primer_speech::voice_loop::run_loop_borrowed_until;
 
 pub use stdout_observer::StdoutObserver;
 
@@ -90,7 +90,7 @@ pub struct SpeechLoopConfig {
 /// (or `build_tts` + `build_local_backends_macos_native{,_26}` when
 /// `--features primer-cli/macos-native{,-26}` is set at compile time on
 /// macOS), instantiates a [`StdoutObserver`],
-/// and calls [`primer_speech::voice_loop::run_loop_borrowed`] (the
+/// and calls [`primer_speech::voice_loop::run_loop_borrowed_until`] (the
 /// borrowed-`&mut DialogueManager` variant; the CLI owns the DM
 /// directly so no Arc<Mutex<>> is needed here).
 ///
@@ -210,7 +210,14 @@ pub(crate) async fn run(
         .expect("build_local_backends always returns drain_hook");
     let is_speaking = Arc::clone(&local.is_speaking);
 
-    let result = run_loop_borrowed(
+    // Ctrl+C ends the loop like a quit phrase, so main.rs can close the
+    // session (issue #470).
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+    let ctrl_c = tokio::spawn(async move {
+        crate::interrupt::ctrl_c().await;
+        let _ = stop_tx.send(());
+    });
+    let result = run_loop_borrowed_until(
         backends,
         event_rx,
         responder,
@@ -219,8 +226,10 @@ pub(crate) async fn run(
         cfg.verbose,
         Some(is_speaking),
         observer,
+        stop_rx,
     )
     .await;
+    ctrl_c.abort();
 
     // Stop the audio thread + drop cpal streams via shutdown(); the
     // Drop impl on LocalBackends also defends against a missed call,

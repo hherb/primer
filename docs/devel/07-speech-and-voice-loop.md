@@ -177,7 +177,7 @@ Two non-obvious facts about the Whisper backend bite if missed.
 
 ## The voice-loop state machine
 
-The voice loop lives in the shared [voice_loop module](../../src/crates/primer-speech/src/voice_loop/) on `primer-speech` — `run_loop` (Arc-based, for the GUI) and `run_loop_borrowed` (`'r`-lifetime `&mut DialogueManager`, for tests and the CLI which owns the DM directly). `primer-cli`'s `speech_loop` module is a thin consumer of it. `run_loop` returns a `LoopHandle` with a `stop_tx` (CLI Ctrl+C / GUI End-voice-mode) and a `cancel_response_tx` (GUI Stop button + Esc; aborts the in-flight LLM + TTS and returns to LISTEN). Per-binary behaviour differences live entirely in the `LoopObserver` implementation each binary supplies (CLI: `StdoutObserver`; GUI: `TauriEventObserver`).
+The voice loop lives in the shared [voice_loop module](../../src/crates/primer-speech/src/voice_loop/) on `primer-speech` — `run_loop` (Arc-based, for the GUI) and `run_loop_borrowed` (`'r`-lifetime `&mut DialogueManager`, for tests and the CLI which owns the DM directly). `primer-cli`'s `speech_loop` module is a thin consumer of it. `run_loop` returns a `LoopHandle` with a `stop_tx` (GUI End-voice-mode; the CLI's Ctrl+C sends the same stop through `run_loop_borrowed_until`) and a `cancel_response_tx` (GUI Stop button + Esc; aborts the in-flight LLM + TTS and returns to LISTEN). Per-binary behaviour differences live entirely in the `LoopObserver` implementation each binary supplies (CLI: `StdoutObserver`; GUI: `TauriEventObserver`).
 
 At runtime it cycles through four logical states:
 

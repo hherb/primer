@@ -1,8 +1,11 @@
-//! The text REPL: open or resume the session, read lines until a quit word
-//! or the end of input, then close the session.
+//! The text REPL: open or resume the session, read lines until a quit word,
+//! the end of input or Ctrl+C, then close the session.
 
+use std::future::Future;
 use std::io::{self, BufRead, Write};
 use std::path::Path;
+
+use tokio::sync::mpsc;
 
 use primer_core::error::PrimerError;
 use primer_core::i18n::{Locale, render_inference_error};
@@ -12,8 +15,8 @@ use primer_storage::SqliteSessionStore;
 
 use crate::Cli;
 
-/// Run the REPL on `dm` until the child quits or stdin closes, then close
-/// the session.
+/// Run the REPL on `dm` until the child quits, stdin closes or Ctrl+C is
+/// pressed, then close the session.
 pub(crate) async fn run_repl(
     cli: &Cli,
     dm: &mut DialogueManager,
@@ -43,26 +46,58 @@ pub(crate) async fn run_repl(
         println!("\nPrimer: {greeting}\n");
     }
 
-    converse_and_close(cli, dm, io::stdin().lock(), cli_locale).await
+    let lines = spawn_line_reader(io::BufReader::new(io::stdin()));
+    converse_and_close(cli, dm, lines, crate::interrupt::ctrl_c(), cli_locale).await
 }
 
-/// Hold the conversation over `input`, then close the session on every exit:
-/// a quit word, the end of input (Ctrl+D, piped stdin) or an error. The close
-/// records the end time and waits for the last exchange's analysis calls, so
-/// their rows reach the session DB before the process exits (issue #465).
+/// How the conversation ended.
+#[derive(Debug, PartialEq)]
+enum Ending {
+    QuitWord,
+    EndOfInput,
+    Interrupted,
+}
+
+/// Lines read ahead of the one being answered.
+const LINES_READ_AHEAD: usize = 1;
+
+/// Read `input` line by line on a detached OS thread. A blocking stdin read
+/// cannot be cancelled, so it must not hold up the task that also waits for
+/// Ctrl+C (issue #470). Not `spawn_blocking`: the runtime would wait for a
+/// read that never returns before the process could exit. The thread stops
+/// after a read error or when the receiver is dropped.
+fn spawn_line_reader(input: impl BufRead + Send + 'static) -> mpsc::Receiver<io::Result<String>> {
+    let (tx, rx) = mpsc::channel(LINES_READ_AHEAD);
+    std::thread::spawn(move || {
+        for line in input.lines() {
+            let failed = line.is_err();
+            if tx.blocking_send(line).is_err() || failed {
+                break;
+            }
+        }
+    });
+    rx
+}
+
+/// Hold the conversation over `lines`, then close the session on every exit:
+/// a quit word, the end of input (Ctrl+D, piped stdin), `interrupt` (Ctrl+C,
+/// issue #470) or an error. The close records the end time and waits for the
+/// last exchange's analysis calls, so their rows reach the session DB before
+/// the process exits (issue #465).
 async fn converse_and_close(
     cli: &Cli,
     dm: &mut DialogueManager,
-    input: impl BufRead,
+    lines: mpsc::Receiver<io::Result<String>>,
+    interrupt: impl Future<Output = ()>,
     cli_locale: Locale,
 ) -> anyhow::Result<()> {
     // Which backend served the last reply, and whether an analysis
     // subsystem keeps failing (#352): printed on stderr when they change.
     let mut notes = crate::operator_notes::OperatorNotes::default();
 
-    let said_bye = read_lines(cli, dm, input, &mut notes, cli_locale).await;
-    dm.close_session().await;
-    if matches!(said_bye, Ok(true)) {
+    let ending = read_lines(cli, dm, lines, interrupt, &mut notes, cli_locale).await;
+    crate::interrupt::close_session(dm).await;
+    if matches!(ending, Ok(Ending::QuitWord)) {
         println!("\nPrimer: That was a good conversation. Until next time.\n");
     }
     // The close waited for the last turn's calls: say so if they completed
@@ -70,22 +105,34 @@ async fn converse_and_close(
     if let Some(line) = notes.subsystem_change(dm) {
         eprintln!("{line}\n");
     }
-    said_bye.map(|_| ())
+    ending.map(|_| ())
 }
 
-/// Answer each line of `input`. Returns `true` when a quit word ended the
-/// conversation and `false` when the input ended.
+/// Answer each of `lines` until a quit word, the end of input or
+/// `interrupt`. An interrupt during a reply drops the reply, as a mid-stream
+/// error does: the child's turn stays, the Primer's is not recorded.
 async fn read_lines(
     cli: &Cli,
     dm: &mut DialogueManager,
-    input: impl BufRead,
+    mut lines: mpsc::Receiver<io::Result<String>>,
+    interrupt: impl Future<Output = ()>,
     notes: &mut crate::operator_notes::OperatorNotes,
     cli_locale: Locale,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<Ending> {
     let mut stdout = io::stdout();
+    tokio::pin!(interrupt);
 
-    for line in input.lines() {
-        let line = line?;
+    loop {
+        let line = tokio::select! {
+            () = &mut interrupt => {
+                println!();
+                return Ok(Ending::Interrupted);
+            }
+            line = lines.recv() => match line {
+                Some(line) => line?,
+                None => return Ok(Ending::EndOfInput),
+            },
+        };
         let input = line.trim();
 
         // Exit commands.
@@ -96,7 +143,7 @@ async fn read_lines(
             || input.eq_ignore_ascii_case("exit")
             || input.eq_ignore_ascii_case("bye")
         {
-            return Ok(true);
+            return Ok(Ending::QuitWord);
         }
 
         // Generate the Primer's response, printing tokens as they arrive.
@@ -104,16 +151,21 @@ async fn read_lines(
         // so that an immediate failure (no API key, ollama down) doesn't leave
         // a dangling "Primer: " above the error message.
         let mut prefix_printed = false;
-        let result = dm
-            .respond_to_streaming(input, |chunk| {
-                if !prefix_printed {
-                    print!("\nPrimer: ");
-                    prefix_printed = true;
-                }
-                print!("{chunk}");
-                let _ = io::stdout().flush();
-            })
-            .await;
+        let reply = dm.respond_to_streaming(input, |chunk| {
+            if !prefix_printed {
+                print!("\nPrimer: ");
+                prefix_printed = true;
+            }
+            print!("{chunk}");
+            let _ = io::stdout().flush();
+        });
+        let result = tokio::select! {
+            result = reply => result,
+            () = &mut interrupt => {
+                println!();
+                return Ok(Ending::Interrupted);
+            }
+        };
         match result {
             Ok(_) => {
                 if prefix_printed {
@@ -193,8 +245,6 @@ async fn read_lines(
         print!("{}: ", dm.learner.profile.name);
         stdout.flush()?;
     }
-
-    Ok(false)
 }
 
 #[cfg(test)]
@@ -204,9 +254,10 @@ mod tests {
     use clap::Parser;
     use primer_core::i18n::Locale;
 
-    use super::converse_and_close;
+    use super::{Ending, converse_and_close, read_lines, spawn_line_reader};
     use crate::Cli;
-    use crate::operator_notes::tests::dialogue_manager;
+    use crate::operator_notes::OperatorNotes;
+    use crate::operator_notes::tests::{dialogue_manager, dialogue_manager_with_backend};
 
     /// Issue #465: input that ends without a quit word (Ctrl+D, piped stdin)
     /// still closes the session, as a quit word does.
@@ -215,11 +266,80 @@ mod tests {
         let cli = Cli::parse_from(["primer"]);
         for input in ["why is the sky blue?\n", "why is the sky blue?\nbye\n"] {
             let mut dm = dialogue_manager();
-            converse_and_close(&cli, &mut dm, Cursor::new(input), Locale::English)
-                .await
-                .expect("repl");
+            let lines = spawn_line_reader(Cursor::new(input));
+            converse_and_close(
+                &cli,
+                &mut dm,
+                lines,
+                std::future::pending(),
+                Locale::English,
+            )
+            .await
+            .expect("repl");
             assert_eq!(dm.session.turns.len(), 2, "{input:?}");
             assert!(dm.session.ended_at.is_some(), "{input:?}");
+        }
+    }
+
+    /// Issue #470: Ctrl+C at the prompt, with the input still open, ends the
+    /// conversation and closes the session.
+    #[tokio::test]
+    async fn the_session_is_closed_on_ctrl_c_at_the_prompt() {
+        let cli = Cli::parse_from(["primer"]);
+        let mut dm = dialogue_manager();
+        // The sender stays alive: only the interrupt can end the loop.
+        let (_tx, lines) = tokio::sync::mpsc::channel(1);
+        converse_and_close(
+            &cli,
+            &mut dm,
+            lines,
+            std::future::ready(()),
+            Locale::English,
+        )
+        .await
+        .expect("repl");
+        assert!(dm.session.ended_at.is_some());
+    }
+
+    /// Issue #470: Ctrl+C during a reply that never comes drops the reply
+    /// and ends the conversation.
+    #[tokio::test]
+    async fn ctrl_c_during_a_reply_ends_the_conversation() {
+        let cli = Cli::parse_from(["primer"]);
+        let mut dm = dialogue_manager_with_backend(std::sync::Arc::new(HangingBackend));
+        let lines = spawn_line_reader(Cursor::new("why is the sky blue?\n"));
+        let interrupt = tokio::time::sleep(std::time::Duration::from_millis(50));
+        let ending = read_lines(
+            &cli,
+            &mut dm,
+            lines,
+            interrupt,
+            &mut OperatorNotes::default(),
+            Locale::English,
+        )
+        .await
+        .expect("repl");
+        assert_eq!(ending, Ending::Interrupted);
+        // The child's turn is recorded, the reply is not.
+        assert_eq!(dm.session.turns.len(), 1);
+    }
+
+    struct HangingBackend;
+
+    #[async_trait::async_trait]
+    impl primer_core::inference::InferenceBackend for HangingBackend {
+        fn name(&self) -> &str {
+            "hanging-test"
+        }
+        async fn is_available(&self) -> bool {
+            true
+        }
+        async fn generate_stream(
+            &self,
+            _: &primer_core::inference::Prompt,
+            _: &primer_core::inference::GenerationParams,
+        ) -> primer_core::error::Result<primer_core::inference::TokenStream> {
+            std::future::pending().await
         }
     }
 }

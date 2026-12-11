@@ -638,6 +638,58 @@ async fn quit_phrase_short_circuits_speak() {
     );
 }
 
+/// Issue #470: a stop sent to `run_loop_borrowed_until` (the CLI's Ctrl+C)
+/// ends the loop from LISTEN, with the event channel still open.
+#[tokio::test]
+async fn borrowed_loop_returns_on_an_external_stop() {
+    let backends = super::LoopBackends::single_locale(
+        Arc::new(MockStreamingStt::new("unused")),
+        Arc::new(MockStreamingTts::new(64)),
+        primer_core::speech::VoiceProfile::default(),
+        primer_core::i18n::Locale::English,
+    );
+    // Kept alive: only the stop can end the loop.
+    let (_event_tx, event_rx) = tokio::sync::mpsc::channel(64);
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+    stop_tx.send(()).unwrap();
+
+    struct NeverCalled;
+    impl super::Responder for NeverCalled {
+        fn respond<'a>(
+            &'a mut self,
+            _transcript: &'a str,
+            _on_chunk: Box<dyn FnMut(&str) + Send + 'a>,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = primer_core::error::Result<String>> + Send + 'a>,
+        > {
+            unreachable!("no utterance was sent")
+        }
+    }
+
+    let observer = MockObserver::new();
+    let transcripts = super::run_loop_borrowed_until(
+        backends,
+        event_rx,
+        Box::new(NeverCalled),
+        Box::new(|_| {}),
+        None,
+        false,
+        None,
+        observer.clone(),
+        stop_rx,
+    )
+    .await
+    .expect("loop ok");
+    assert!(transcripts.is_empty());
+    let events = observer.events();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, MockEvent::Exit(ExitReason::UserStop))),
+        "Exit(UserStop) fired: {events:?}"
+    );
+}
+
 /// Test 2 — cancel on resumed speech: SpeechEnd, then SpeechStart
 /// before LLM completes. The LLM is cancelled. When the next
 /// SpeechEnd arrives, the responder is called again with the
