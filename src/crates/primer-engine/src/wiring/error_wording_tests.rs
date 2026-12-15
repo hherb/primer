@@ -262,15 +262,20 @@ fn subsystem_failure_notice_names_flags_and_settings_for_each_failing_subsystem(
         "in the order given, joined by \"; \": {rest}"
     );
 
-    // A store that refuses the results (issue #457 item 3) gets a sentence
+    // A store that refuses saves (issues #457 item 3, #469) gets a sentence
     // of its own, alone or after the subsystems'.
-    let store = subsystem_failure_notice(&[Subsystem::AnalysisStorage]).unwrap();
+    let store = subsystem_failure_notice(&[Subsystem::SessionStorage]).unwrap();
     assert!(
         store.starts_with("The session database refused 3 or more saves in a row"),
         "{store}"
     );
     assert!(!store.contains("No usable results"), "{store}");
-    let both = subsystem_failure_notice(&[Subsystem::ConceptExtractor, Subsystem::AnalysisStorage])
+    // Issue #469: the turns and the learner model go unsaved too.
+    assert!(
+        store.contains("the conversation, the learner model and"),
+        "{store}"
+    );
+    let both = subsystem_failure_notice(&[Subsystem::ConceptExtractor, Subsystem::SessionStorage])
         .unwrap();
     assert!(
         both.starts_with("No usable results")
