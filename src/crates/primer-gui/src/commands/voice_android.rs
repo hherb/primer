@@ -23,11 +23,12 @@ use crate::types::SessionInfo;
 /// Constructs the JNI bridge and runs the mic-permission check *before*
 /// closing any active text/voice session, so a failure there keeps the
 /// user's session (issue #366). Then builds the active dialogue manager via
-/// the shared wiring (identical to text mode), and only then the Android
-/// voice backends, whose recognizer task arms the mic as soon as it is
-/// spawned — so nothing is captured while the session builds. Finally it
-/// spawns the shared voice loop. Returns a [`SessionInfo`] so the frontend
-/// shows the same learner/backend identity as text mode.
+/// the shared wiring (identical to text mode), continues the conversation
+/// that was open (issue #456), and only then builds the Android voice
+/// backends, whose recognizer task arms the mic as soon as it is spawned —
+/// so nothing is captured while the session builds. Finally it spawns the
+/// shared voice loop. Returns a [`SessionInfo`] so the frontend shows the
+/// same learner/backend identity as text mode.
 #[tauri::command]
 pub async fn start_voice_mode_android<R: tauri::Runtime>(
     state: tauri::State<'_, AppState>,
@@ -66,6 +67,10 @@ pub async fn start_voice_mode_android<R: tauri::Runtime>(
         }
     }
 
+    // The session to continue in voice mode (issue #456), copied before
+    // step 2 closes it.
+    let open_session = super::session::open_session_copy(&state).await;
+
     // 2. Close any active text session (drains background tasks), then any
     //    already-active voice loop (so its recognizer task is gone before
     //    step 3a arms a new one on the shared `PrimerSpeech` singleton).
@@ -87,10 +92,13 @@ pub async fn start_voice_mode_android<R: tauri::Runtime>(
     let active_session = crate::wiring::build_active_session(&state.home, &cfg)
         .await
         .map_err(StartVoiceModeError::from)?;
+    super::session::continue_open_session(&active_session, open_session).await;
 
     // 3a. Build the Android voice backends. After step 3 on purpose: this
     //     spawns the recognizer task, which arms the mic at once, and its
     //     only fallible step (locale coverage) cannot fail for one locale.
+    //     (If it ever did, the continued session would be dropped without
+    //     a close, so it would stay un-ended in the picker.)
     let android = crate::voice::backends_android::build_android_backends(bridge, locale)
         .map_err(|e| StartVoiceModeError::from(format!("android backend init: {e}")))?;
     let crate::voice::backends_android::AndroidVoiceBackends {
@@ -141,17 +149,18 @@ pub async fn start_voice_mode_android<R: tauri::Runtime>(
 
     // 5. Build SessionInfo, then move both the active session and the loop
     //    handle into state (same as the desktop path).
-    let learner = {
+    let (session_id, learner) = {
         let snap = active_session.snapshot.lock().await;
-        crate::types::LearnerSummary {
+        let learner = crate::types::LearnerSummary {
             id: snap.learner_id,
             name: snap.learner_name.clone(),
             age: snap.learner_age,
             concept_count: snap.concept_count,
-        }
+        };
+        (snap.session_id, learner)
     };
     let info = SessionInfo {
-        session_id: None,
+        session_id,
         learner,
         backend_kind: active_session.backend_name.clone(),
         main_model: active_session.main_model.clone(),

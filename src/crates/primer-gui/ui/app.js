@@ -1271,8 +1271,8 @@ function lastChildRow() {
 
 /// Realign the bubbles and the sidebar's turn list with the live session
 /// (issue #441). The next index is the session's turn count, and a bubble
-/// at or past it is not one of its turns (a quit phrase, or a row of the
-/// session that voice mode replaced), so nothing may address it.
+/// at or past it is not one of its turns (a quit phrase, or a row of a
+/// session voice mode could not continue, #456), so nothing may address it.
 /// `replyRow` is the reply that was still unfinalised when the voice loop
 /// exited, if any. It has no index, because only `response_complete` tags
 /// a voice reply. If the session's last turn is a reply that no bubble
