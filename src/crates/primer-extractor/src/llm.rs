@@ -70,7 +70,12 @@ impl ConceptExtractor for LlmConceptExtractor {
             max_retry_attempts: None,
             secondary_served: None,
         };
-        let call_timeout = self.settings.call_timeout;
+        // Never shorter than the wait the dialogue manager was told to
+        // allow: a `blocking_timeout` raised past the cap raises the cap.
+        let call_timeout = self
+            .settings
+            .call_timeout
+            .max(self.settings.blocking_timeout);
         let reply = tokio::time::timeout(call_timeout, self.backend.generate(&prompt, &params));
         let raw = match reply.await {
             Ok(Ok(r)) => r,

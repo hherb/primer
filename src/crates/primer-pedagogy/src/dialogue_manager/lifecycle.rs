@@ -234,9 +234,9 @@ impl DialogueManager {
     /// ends, which for a turn's background calls is normally during the
     /// next turn. A classifier call cut off at its blocking timeout counts
     /// as a failure, and so does an extractor or comprehension call cut off
-    /// at its `call_timeout` (issue #457 item 1). `Subsystem::AnalysisStorage` is named
-    /// when the session store refused that many saves of their results in
-    /// a row.
+    /// at its `call_timeout` (issue #457 item 1). `Subsystem::AnalysisStorage`
+    /// is named when the session store refused that many saves of their
+    /// results in a row.
     pub fn failing_subsystems(&self) -> Vec<Subsystem> {
         super::apply::at_failure_streak(
             // Hand-listed: a new `Subsystem` variant needs an entry here.
