@@ -1,16 +1,9 @@
 # Primer — Next Session Brief
 
 **Audience:** future Claude Code session continuing work on this repo.
-**Last updated:** 2026-12-15 (UTC): the five code PRs had a final review pass and each got a follow-up commit (see "Final-check pass" below).
+**Last updated:** 2026-12-15 (UTC): the five code PRs had a final review pass, each got a follow-up commit (see "Final-check pass" below), and all five were then merged one after another.
 
-**Open PRs (merge in this order):**
-1. **#473** (`fix/concept-save-streak-472`, against `main`): closes #472.
-2. **#474** (`fix/turn-save-streak-469`, **stacked on #473**): closes #469.
-3. **#475** (`fix/cli-ctrl-c-470`, against `main`): closes #470.
-4. **#476** (`fix/subsystem-call-cap-457`, against `main`): #457 item 1 (the issue is already CLOSED; this was its last open item).
-5. **#477** (`fix/voice-continues-session-456`, **stacked on #476**): closes #456.
-
-Plus the docs PR (`docs/next-session-2026-12-12`, from `main`) with this brief.
+**#473–#477 are merged** (2026-12-15, squash commits on `main`): #473 `9746e07`, #474 `f421589`, #475 `db26113`, #476 `45e6db5`, #477 `94ad3f8`. Issues #469, #470, #472 and #456 are CLOSED. Only the docs PR with this brief (`docs/next-session-2026-12-12`) was open at close.
 
 **Since the last brief:**
 - **#467, #468 and the docs PR #471 are merged.** #465 is CLOSED; #457 was closed by #468's merge although item 1 was still open (now #476).
@@ -72,7 +65,7 @@ Plus the docs PR (`docs/next-session-2026-12-12`, from `main`) with this brief.
 - **#476:** `cargo test --workspace` (1599), workspace clippy, workspace rustdoc gate, fmt.
 - **#477:** `cargo test -p primer-gui --lib` default (277) / `speech` (336) / `--no-default-features --features android-native` (290); clippy on the three arms; rustdoc default + speech.
 - **Final-check pass (2026-12-15):** ten review agents over the six PRs, then per PR: `cargo test` + `clippy --all-targets -D warnings` on the touched crates (#473 pedagogy 232 + core 211; #474 pedagogy 235, engine 133; #475 pedagogy 232, cli 30, rustdoc; #476 extractor 18, comprehension 24, pedagogy 231; #477 primer-gui default 278, `speech --lib voice` 79, `android-native --lib voice` 34, rustdoc default + speech). No full-workspace run locally; CI ran it on each head.
-- **CI:** check `gh pr checks <n>` before merging; every push restarts it.
+- **Merge pass (2026-12-15, owner-authorised):** `main` requires an up-to-date branch (`required_status_checks.strict`), so each PR in turn got `main` merged in, the touched crates re-tested locally, and was squash-merged only after every check on that head passed, CodeQL included (about 15 minutes a round; the CI workflow itself takes about 5).
 
 ### Per-session sweep
 - **Inline-test detector:** clean.
@@ -80,22 +73,16 @@ Plus the docs PR (`docs/next-session-2026-12-12`, from `main`) with this brief.
 
 ## What's next (concrete acceptance criteria)
 
-### 0. Owner review/merge: #473 → #474, #475, #476 → #477; then the docs PR
-- **Acceptance:** CI green on each. After the merges, `gh issue view <n> --json state` shows CLOSED for 469, 470, 472 and 456.
-- **Stacks:** #474 is on #473, #477 is on #476. After the base is squash-merged GitHub retargets the child to `main`; check `gh pr view 474 --json mergeable,baseRefName` (and 477).
-- **Expected conflicts after a squash** (simulated with `git merge-tree` against the 2026-12-15 heads; on each branch run `git fetch origin && git merge origin/main`, resolve, build and test):
-  - **#474 after #473:** `CLAUDE.md`, `consts/pedagogy.rs`, `test_support.rs`, `tests/background_tests.rs`. The branch already contains #473's final tip, so `git checkout --ours <file>` is right for all four.
-  - **#475 after #473 + #474:** merges clean.
-  - **#476 after #474:** `CLAUDE.md` (the fallback bullet is one line that #473, #474 and #476 all edit) and `dialogue_manager/lifecycle.rs` (the `failing_subsystems` doc comment). **Hand-merge both, do not take `--ours`:** #476's copy still has the pre-#474 wording (`Subsystem::AnalysisStorage`, "stay warn-only and are not counted"). Keep #474's text and add #476's `call_timeout` sentence.
-  - **#477 after #476:** `CLAUDE.md` only; the branch contains #476's final tip, so `--ours` is right there. But #477 carries the same pre-#474 wording as #476, so if #476 was hand-merged as above, merge `main` into #477 and take main's side of that sentence, keeping #477's "rebuilds the stack" and #456 text.
-  - **If a base branch gets another commit before its merge,** merge it into the child first (`git merge origin/<base branch>`), or `--ours` on the child drops the new work.
+### 0. Done: #473–#477 are merged
+- Nothing to do. If the docs PR is still open, merge it.
+- The conflicts between them cost the owner a failed merge and four extra CI rounds; see "Stack the PRs of one session" under the lessons.
 
 ### 1. Sweep + inline-test detector: re-run EVERY session
 Commands are in the resume block.
 
 ### 2. See #451, #452 and #443 in a real webview (owner)
 - **#452 banner:** `cargo run -p primer-gui`, then Settings → Classifier subsystem: untick "match main", backend Ollama, any model; Settings → Inference backend: choose Ollama, set its server URL to `http://127.0.0.1:1`, then switch the backend back to stub (the URL field is hidden for stub, but its value is still saved). Send five messages. A banner naming the engagement classifier should appear after the fourth reply.
-- **#451 indices** (`--features speech`): have three voice exchanges, then click each turn in the sidebar's Session list. Each click should scroll to its own bubble. Say "bye", type a text message, and click its turn: it should scroll to that message. Also type two text messages first and then turn voice mode on: before #477 the sidebar list empties (voice mode starts a new session, #456); once #477 is merged it keeps the two text turns, they still scroll to their bubbles, and after one voice exchange its two turns are listed after them and scroll to the new bubbles.
+- **#451 indices** (`--features speech`): have three voice exchanges, then click each turn in the sidebar's Session list. Each click should scroll to its own bubble. Say "bye", type a text message, and click its turn: it should scroll to that message. Also type two text messages first and then turn voice mode on: since #477 the sidebar list keeps the two text turns (voice mode continues the session, #456), they still scroll to their bubbles, and after one voice exchange its two turns are listed after them and scroll to the new bubbles.
 - **#443 pill, text mode:** Settings → Inference backend: Ollama with server URL `http://127.0.0.1:1`, Fallback backend `stub`. Each reply bubble should carry a small `via …` pill. In voice mode, the bubble should also stop looking "in progress" when the reply ends.
 - **#464:** there is no easy trigger for a TTS error after a complete reply (see item 3, #432). If one ever happens, the reply's entry in the sidebar's Session list should scroll to its bubble.
 - **#468 banner:** mock coverage only. A possible trigger, not tried: start a session with a real model, make the session database's folder read-only (`chmod a-w ~/.primer`), and send three messages about a topic. A banner starting "The session database refused" should appear. Since #473 (#472) it appears with the stub backend too, within three messages (#474 counts the turn saves, each kind of save in its own streak). Restore with `chmod u+w ~/.primer`.
@@ -110,7 +97,7 @@ Commands are in the resume block.
 - **Android (#260 checklist):** per-phrase speak + session-held `speaking` flag.
 
 ### 4. Host-completable issues (TDD each)
-- **#479 is the one host-completable bug open** once this session's PRs merge (low frequency; details below). Other candidates, all optional:
+- **#479 is the one host-completable bug open** (low frequency; details below). Other candidates, all optional:
   - **#475 follow-up:** the `--speech` stop is seen only at the voice loop's `select!` points; on the macOS-native build (current-thread runtime) a Ctrl+C during synchronous TTS synthesis takes effect when that phrase ends. Fine unless someone notices.
   - **#476 follow-up:** expose `call_timeout` (CLI flag + GUI setting) only if a slow local model needs more than 60 s.
   - **#474 follow-up:** the lifecycle saves (open / resume / close) are not counted; count them if a failing close ever matters.
@@ -397,6 +384,8 @@ Commands are in the resume block.
 - **Once you listen for Ctrl+C, listen everywhere (new, #475):** a tokio SIGINT listener replaces the default kill for the rest of the process. Every later wait that should end on Ctrl+C (the close too) needs its own `select!` arm.
 - **Add a sibling entry point instead of a parameter (new, #475):** `run_loop_borrowed_until` takes the new argument and `run_loop_borrowed` delegates with a never-firing receiver, so the 12 test call sites are untouched.
 - **Cap a call inside the component that owns its failure count (new, #476):** wrapping `backend.generate` in `tokio::time::timeout` inside the subsystem drops the in-flight call, and the `FailureStreak` guard records the failure on drop. No new plumbing in the dialogue manager.
+- **Stack the PRs of one session (new, owner request 2026-12-15):** three of this session's five PRs branched from `main` and all five edited the same one-line CLAUDE.md bullet, so they conflicted one after another. Before opening a second PR, check whether it touches files the first one touches; if so, branch from the first PR's branch and set it as the base. CLAUDE.md's long one-line bullets conflict almost always. Before handing over, simulate the sequence: `git merge-tree --write-tree --name-only $(git commit-tree origin/<base>^{tree} -p origin/main -m squash) origin/<child>` lists what a squash of the base leaves conflicting in the child.
+- **A child of a squash-merged base keeps `--ours` only if it holds the base's final tip (new):** merge the base branch into the child before the base is merged. Otherwise the child's stale copy of the base's lines wins and silently reverts them (the first recipe in this brief had that bug for #476/#477).
 - **Copy state before a teardown that may drop it (new, #477):** `open_session_copy` runs before step 0, because stopping a voice loop drops the session that a later step wants to continue. Prefer the stored copy afterwards (the close brought it up to date) and fall back to the in-memory copy.
 - **A helper used only behind features, tested on the default build (new, #477):** gate it with `#[cfg(any(feature = "speech", feature = "android-native", test))]`.
 - **Branch before you commit (new):** a commit landed on the previous PR's branch. Recovery: `git branch <new> HEAD && git reset --hard origin/<old>` on the old branch, then push the new branch.
@@ -501,8 +490,7 @@ Commands are in the resume block.
 
 ```bash
 cd /Users/hherb/src/primer && git status --short && git checkout main && git pull --ff-only && git log --oneline -8 && gh pr list --state open
-# Open at close: #473 (#472) -> #474 (#469, stacked); #475 (#470); #476 (#457 item 1) -> #477 (#456, stacked); docs PR.
-# After merge: for n in 469 470 472 456; do gh issue view $n --json state -q .state; done; gh pr view 474 --json mergeable,baseRefName; gh pr view 477 --json mergeable,baseRefName
+# Open at close: the docs PR only. #473-#477 are merged; issues 469, 470, 472 and 456 are closed.
 S=/private/tmp/primer-scratch; mkdir -p "$S"   # or the session's scratchpad dir
 
 # === Oversized-file sweep + inline-test detector (re-verify EVERY session) ===
