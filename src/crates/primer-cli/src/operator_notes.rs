@@ -102,6 +102,13 @@ pub(crate) mod tests {
 
     /// A manager on in-memory stores, shared with the REPL test.
     pub(crate) fn dialogue_manager() -> DialogueManager {
+        dialogue_manager_with_backend(Arc::new(SecondaryServes))
+    }
+
+    /// [`dialogue_manager`] with another main backend.
+    pub(crate) fn dialogue_manager_with_backend(
+        backend: Arc<dyn primer_core::inference::InferenceBackend>,
+    ) -> DialogueManager {
         let learner = primer_engine::create_learner_with_id(
             uuid::Uuid::new_v4(),
             "Tester",
@@ -126,7 +133,7 @@ pub(crate) mod tests {
         };
         DialogueManager::new(
             learner,
-            Arc::new(SecondaryServes),
+            backend,
             Arc::new(knowledge),
             Default::default(),
             subsystems,

@@ -171,7 +171,8 @@ pub trait Responder: Send {
 
 /// Handle returned by [`super::run_loop`] for external control.
 ///
-/// `stop_tx` ends the loop entirely (CLI Ctrl+C / GUI End-voice-mode).
+/// `stop_tx` ends the loop entirely (GUI End-voice-mode; the CLI's Ctrl+C
+/// sends the same stop through `run_loop_borrowed_until`).
 /// `cancel_response_tx` aborts the in-flight LLM call + TTS synthesis
 /// and returns the loop to LISTEN (GUI Stop button, Esc keypress).
 pub struct LoopHandle {
