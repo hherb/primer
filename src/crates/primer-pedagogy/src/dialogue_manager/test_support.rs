@@ -644,6 +644,11 @@ impl primer_core::storage::SessionStore for ConceptCapturingStore {
         primer_turn_index: usize,
         primer_concepts: &[String],
     ) -> Result<()> {
+        // Like the real store: nothing to save never touches the database,
+        // so it cannot be refused (issue #472).
+        if child_concepts.is_empty() && primer_concepts.is_empty() {
+            return Ok(());
+        }
         self.analysis_save()?;
         // Mirror the storage impl: push only the speaker(s) that
         // actually have concepts, so tests that scripted an

@@ -956,3 +956,35 @@ async fn analysis_saves_the_store_keeps_refusing_are_reported() {
     dm.await_pending_background().await;
     assert_eq!(dm.failing_subsystems(), vec![]);
 }
+
+/// A refused concept save counts too: with concepts to save an exchange
+/// makes two saves (classification + concepts), so the streak is reached
+/// one exchange sooner than the classification save alone would reach it.
+#[tokio::test]
+async fn a_refused_concept_save_extends_the_streak() {
+    let store = Arc::new(ConceptCapturingStore::new());
+    let extractor = Arc::new(primer_extractor::StubConceptExtractor::with_response(
+        ConceptExtraction {
+            child_concepts: vec!["topic-a".into()],
+            primer_concepts: vec![],
+        },
+    ));
+    let mut dm = DialogueManager::new(
+        test_learner(),
+        Arc::new(RepeatingBackend),
+        Arc::new(EmptyKnowledge),
+        DialogueManagerStores {
+            session: Some(store.clone() as Arc<dyn primer_core::storage::SessionStore>),
+            learner: None,
+        },
+        subsystems_with_extractor(extractor as Arc<dyn ConceptExtractor>),
+        PedagogyConfig::default(),
+    );
+
+    store.refuse_analysis_saves(true);
+    for _ in 1..SUBSYSTEM_FAILURE_NOTICE_STREAK {
+        dm.respond_to_streaming("why?", |_| {}).await.unwrap();
+        dm.await_pending_background().await;
+    }
+    assert_eq!(dm.failing_subsystems(), vec![Subsystem::AnalysisStorage]);
+}
