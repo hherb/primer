@@ -232,7 +232,7 @@ struct ExtractionPart {
     extraction: ConceptExtraction,
 }
 
-/// Outcome of `drain_classification`. `Some((abort, result))` when a task
+/// Outcome of draining the classifier task. `Some((abort, result))` when a task
 /// was pending; `None` when not. The abort handle lets the apply step
 /// abort on timeout. Aliased so the parallel-await path can name the
 /// cross-future result type without spelling out the full nested Result.
@@ -244,7 +244,7 @@ type ClassificationOutcome = Option<(
     >,
 )>;
 
-/// Outcome of `drain_post_response`. `Some(result)` when a task was
+/// Outcome of draining the post-response task. `Some(result)` when a task was
 /// pending; `None` when not. No abort handle — post-response tasks are
 /// detached on timeout (the spawned DB writes still complete in the
 /// background) rather than aborted.

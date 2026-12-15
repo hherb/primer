@@ -11,7 +11,7 @@ mod speak;
 mod think;
 mod types;
 
-pub use entry::{run_loop, run_loop_borrowed};
+pub use entry::{run_loop, run_loop_borrowed, run_loop_borrowed_until};
 pub use types::{
     DrainHook, LoopBackends, LoopConfig, LoopHandle, Responder, VAD_EVENT_CHANNEL_CAPACITY,
     VoiceLoopError,
