@@ -11,8 +11,8 @@ use primer_core::error::Result;
 use primer_speech::voice_loop::Responder;
 
 /// Wraps a mutable reference to a `DialogueManager` and implements the
-/// `Responder` trait so `run_loop_borrowed` can call it without knowing
-/// about the dialogue engine.
+/// `Responder` trait so `run_loop_borrowed_until` can call it without
+/// knowing about the dialogue engine.
 pub struct DialogueResponder<'b> {
     pub(super) dialogue: &'b mut primer_pedagogy::DialogueManager,
     /// The served-by note and the failing-subsystems warning, printed on

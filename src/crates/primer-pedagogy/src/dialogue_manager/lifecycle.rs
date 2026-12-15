@@ -58,6 +58,8 @@ impl DialogueManager {
             learner_store: stores.learner,
             classifier: subsystems.classifier,
             classifier_settings: subsystems.classifier_settings,
+            session_save_streak: Default::default(),
+            learner_save_streak: Default::default(),
             analysis_save_streak: Arc::default(),
             classify_task: None,
             extractor: subsystems.extractor,
@@ -234,9 +236,10 @@ impl DialogueManager {
     /// ends, which for a turn's background calls is normally during the
     /// next turn. A classifier call cut off at its blocking timeout counts
     /// as a failure, and so does an extractor or comprehension call cut off
-    /// at its `call_timeout` (issue #457 item 1). `Subsystem::AnalysisStorage`
-    /// is named when the session store refused that many saves of their
-    /// results in a row.
+    /// at its `call_timeout` (issue #457 item 1). `Subsystem::SessionStorage`
+    /// is named when the stores refused that many saves of one kind in a
+    /// row: of the turns, of the learner model, or of the analysis results
+    /// (issues #457 item 3, #469).
     pub fn failing_subsystems(&self) -> Vec<Subsystem> {
         super::apply::at_failure_streak(
             // Hand-listed: a new `Subsystem` variant needs an entry here.
@@ -253,7 +256,13 @@ impl DialogueManager {
                     Subsystem::ComprehensionClassifier,
                     self.comprehension.consecutive_failures(),
                 ),
-                (Subsystem::AnalysisStorage, self.analysis_save_streak.get()),
+                (
+                    Subsystem::SessionStorage,
+                    self.session_save_streak
+                        .get()
+                        .max(self.learner_save_streak.get())
+                        .max(self.analysis_save_streak.get()),
+                ),
             ],
             primer_core::consts::pedagogy::SUBSYSTEM_FAILURE_NOTICE_STREAK,
         )
