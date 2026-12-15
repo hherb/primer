@@ -109,3 +109,51 @@ async fn wrong_shape_json_and_all_dropped_concepts_extend_the_streak() {
         assert_eq!(extraction.child_concepts.len(), kept);
     }
 }
+
+/// Far longer than the 10 ms cap under test, far shorter than a CI job.
+const TEST_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Accepts every call and never answers.
+struct HangingBackend;
+
+#[async_trait]
+impl InferenceBackend for HangingBackend {
+    fn name(&self) -> &str {
+        "hanging"
+    }
+    async fn is_available(&self) -> bool {
+        true
+    }
+    async fn generate_stream(
+        &self,
+        _prompt: &Prompt,
+        _params: &GenerationParams,
+    ) -> Result<TokenStream> {
+        std::future::pending().await
+    }
+}
+
+/// Issue #457 item 1: a call that never returns is cut off at its
+/// `call_timeout` and counted, instead of hanging on unnoticed.
+#[tokio::test]
+async fn a_call_that_never_returns_is_cut_off_and_counted() {
+    let settings = ExtractorSettings {
+        call_timeout: std::time::Duration::from_millis(10),
+        blocking_timeout: std::time::Duration::ZERO,
+        ..ExtractorSettings::default()
+    };
+    let extractor = LlmConceptExtractor::new(Arc::new(HangingBackend), "m".into(), settings);
+    let (child, primer) = (turn(Speaker::Child), turn(Speaker::Primer));
+    let ctx = ExtractionContext {
+        child_turn: &child,
+        primer_turn: &primer,
+        recent_turns: &[],
+    };
+    // The outer limit makes a missing cap a failure, not a hung test run.
+    let extraction = tokio::time::timeout(TEST_LIMIT, extractor.extract(ctx))
+        .await
+        .expect("the call cap did not fire")
+        .unwrap();
+    assert!(extraction.child_concepts.is_empty() && extraction.primer_concepts.is_empty());
+    assert_eq!(extractor.consecutive_failures(), 1);
+}

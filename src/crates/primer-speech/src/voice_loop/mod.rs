@@ -78,7 +78,7 @@ pub use observer::{ExitReason, LoopObserver, TurnCompletePayload, VoiceState};
 pub use selectors::{SttBackend, TtsAssets, TtsBackend, build_tts};
 pub use state_machine::{
     DrainHook, LoopBackends, LoopConfig, LoopHandle, Responder, VAD_EVENT_CHANNEL_CAPACITY,
-    VoiceLoopError, run_loop, run_loop_borrowed,
+    VoiceLoopError, run_loop, run_loop_borrowed, run_loop_borrowed_until,
 };
 
 #[cfg(feature = "cpal")]

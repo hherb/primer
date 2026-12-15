@@ -5,7 +5,7 @@
 //! the engagement classifier, concept extractor or comprehension classifier
 //! has failed several calls in a row. The frontend must show it after each
 //! sidebar refresh, hide it again once the subsystems recover, and clear it
-//! when the session goes away or voice mode replaces it.
+//! when the session goes away or voice mode rebuilds its stack.
 //!
 //! There is no JS test runner in this crate, so, like
 //! [`crate::served_by_contract`], the guard `include_str!`s the UI assets
@@ -62,7 +62,7 @@ mod tests {
                 "{signature} must hide the banner"
             );
         }
-        // `start_voice_mode` builds a new session with fresh counters.
+        // `start_voice_mode` rebuilds the stack, with fresh counters.
         assert!(
             VOICE_JS.contains("if (window.primerRefreshSidebar) window.primerRefreshSidebar();")
         );

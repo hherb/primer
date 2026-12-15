@@ -25,9 +25,23 @@ pub const DEFAULT_CONTEXT_WINDOW_TURNS_SMALL_CONTEXT: usize = 8;
 /// once per completed turn (the comprehension classifier only when concepts
 /// were extracted), so for the classifier and the extractor this is a
 /// number of turns. More than one, so a single transient failure stays
-/// log-only. Also how many saves of their results in a row the session
-/// store must refuse (`Subsystem::AnalysisStorage`); an exchange makes up
-/// to three such saves, so an unwritable store reaches it within one or
-/// two exchanges.
+/// log-only. Also how many saves of one kind in a row the session store
+/// must refuse (`Subsystem::SessionStorage`). The kinds are counted apart:
+/// the per-turn session save, the learner save when the learner model
+/// changed, and the saves of the three's results (up to three an exchange;
+/// the concept and comprehension saves only when there is something to
+/// save). The session save is made every turn, so an unwritable store
+/// reaches it within three exchanges.
 pub const SUBSYSTEM_FAILURE_NOTICE_STREAK: u32 = 3;
 const _: () = assert!(SUBSYSTEM_FAILURE_NOTICE_STREAK > 1);
+
+/// How long one concept-extractor or comprehension-classifier call may run
+/// before it is cut off and counted as a failure (issue #457 item 1). Far
+/// past their blocking timeouts on purpose: the dialogue manager detaches a
+/// chain still running at its blocking timeout so a slow local model still
+/// persists its results. This only ends a call that never returns, which
+/// would otherwise leak one task per turn and never be reported. The time
+/// a call waits in a single-slot local server's queue (behind the next
+/// reply) counts toward it; revisit if device benchmarks show real calls
+/// near it.
+pub const SUBSYSTEM_CALL_TIMEOUT_MS: u64 = 60_000;

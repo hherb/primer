@@ -7,7 +7,7 @@ description = "Concept extractor trait + implementations for the Primer."
 [dependencies]
 primer-core.workspace = true
 async-trait.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "time"] }
 tracing.workspace = true
 serde.workspace = true
 serde_json.workspace = true

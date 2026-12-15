@@ -130,12 +130,18 @@ pub struct DialogueManager {
     classifier: Arc<dyn EngagementClassifier>,
     /// Tunable parameters for the classifier (thresholds, timeouts, etc.).
     classifier_settings: ClassifierSettings,
-    /// How many saves of analysis results in a row the session store has
-    /// refused (issue #457 item 3). Shared with the background tasks, which
-    /// make those saves.
-    // shortcut: one streak for all three kinds of save, so a save that
-    // fails for one table only is masked by the others' successes; split
-    // it per kind if that ever happens.
+    /// How many per-turn session saves in a row the store has refused
+    /// (issue #469). One streak per kind of save: the session save
+    /// succeeds on every turn of a healthy store, so in a shared streak it
+    /// would hide a store that refuses only the learner or analysis saves.
+    session_save_streak: primer_core::subsystem::FailureStreak,
+    /// The same for the per-turn learner saves (issue #469).
+    learner_save_streak: primer_core::subsystem::FailureStreak,
+    /// The same for the three saves of analysis results (issue #457 item
+    /// 3). Shared with the background tasks, which make those saves.
+    // shortcut: one streak for the three analysis saves, so one that fails
+    // for its own table only is masked by the others' successes; split it
+    // per table if that ever happens.
     analysis_save_streak: Arc<primer_core::subsystem::FailureStreak>,
     /// Handle to the in-flight classifier task spawned after the previous
     /// turn. `None` when no task is running.
@@ -226,7 +232,7 @@ struct ExtractionPart {
     extraction: ConceptExtraction,
 }
 
-/// Outcome of `drain_classification`. `Some((abort, result))` when a task
+/// Outcome of draining the classifier task. `Some((abort, result))` when a task
 /// was pending; `None` when not. The abort handle lets the apply step
 /// abort on timeout. Aliased so the parallel-await path can name the
 /// cross-future result type without spelling out the full nested Result.
@@ -238,7 +244,7 @@ type ClassificationOutcome = Option<(
     >,
 )>;
 
-/// Outcome of `drain_post_response`. `Some(result)` when a task was
+/// Outcome of draining the post-response task. `Some(result)` when a task was
 /// pending; `None` when not. No abort handle — post-response tasks are
 /// detached on timeout (the spawned DB writes still complete in the
 /// background) rather than aborted.
