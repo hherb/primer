@@ -5,7 +5,8 @@
 use primer_pedagogy::DialogueManager;
 
 /// Exit status after a second Ctrl+C cuts the close short: 128 + SIGINT,
-/// what a shell reports for a process killed by Ctrl+C.
+/// what a shell reports for a process killed by Ctrl+C. A single Ctrl+C
+/// whose close completes is a normal end and exits 0.
 pub(crate) const EXIT_INTERRUPTED: i32 = 130;
 
 /// Resolves on the next Ctrl+C. If the handler cannot be installed it never

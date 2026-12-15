@@ -923,6 +923,63 @@ async fn a_classifier_call_cut_off_at_its_timeout_counts_as_a_failure() {
     );
 }
 
+/// Issue #470: a turn dropped during its start-of-turn wait (a Ctrl+C or a
+/// cancelled reply drops the future) must leave the previous exchange's
+/// tasks in place, so `close_session` still waits for them.
+#[tokio::test]
+async fn a_turn_dropped_mid_wait_leaves_its_tasks_for_the_close() {
+    use primer_classifier::EngagementClassifier;
+    use primer_core::classifier::{EngagementAssessment, EngagementContext};
+
+    /// Answers only once the test lets it.
+    struct GatedClassifier(Arc<tokio::sync::Notify>);
+
+    #[async_trait]
+    impl EngagementClassifier for GatedClassifier {
+        fn identifier(&self) -> &str {
+            "gated"
+        }
+        async fn classify(&self, _ctx: EngagementContext<'_>) -> Result<EngagementAssessment> {
+            self.0.notified().await;
+            Ok(EngagementAssessment {
+                state: EngagementState::FrustratedTrying,
+                confidence: 0.99,
+                reasoning: None,
+            })
+        }
+    }
+
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let mut subsystems = default_subsystems();
+    subsystems.classifier = Arc::new(GatedClassifier(gate.clone()));
+    let mut dm = DialogueManager::new(
+        test_learner(),
+        Arc::new(RepeatingBackend),
+        Arc::new(EmptyKnowledge),
+        DialogueManagerStores::default(),
+        subsystems,
+        PedagogyConfig::default(),
+    );
+
+    dm.respond_to_streaming("why?", |_| {}).await.unwrap();
+    // The next turn waits for the gated classifier; drop it mid-wait.
+    let dropped = tokio::time::timeout(
+        std::time::Duration::from_millis(20),
+        dm.respond_to_streaming("and then?", |_| {}),
+    )
+    .await;
+    assert!(dropped.is_err(), "the turn must still be in its wait");
+    assert!(dm.classify_task.is_some(), "the task handle was dropped");
+
+    gate.notify_one();
+    dm.close_session().await;
+    assert_eq!(
+        dm.learner.current_engagement,
+        EngagementState::FrustratedTrying,
+        "the close must wait for the task and apply its result"
+    );
+}
+
 /// Issue #457 item 3: every call succeeds, but the session store refuses
 /// the results. Nothing reaches disk, so it must be reported; one good save
 /// ends the streak.

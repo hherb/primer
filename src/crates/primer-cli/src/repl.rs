@@ -109,8 +109,10 @@ async fn converse_and_close(
 }
 
 /// Answer each of `lines` until a quit word, the end of input or
-/// `interrupt`. An interrupt during a reply drops the reply, as a mid-stream
-/// error does: the child's turn stays, the Primer's is not recorded.
+/// `interrupt`. An interrupt while a reply streams drops the reply, as a
+/// mid-stream error does: the child's turn stays, the Primer's is not
+/// recorded. One after the stream ended (during the dialogue manager's
+/// post-reply work) keeps the reply.
 async fn read_lines(
     cli: &Cli,
     dm: &mut DialogueManager,
@@ -306,9 +308,12 @@ mod tests {
     #[tokio::test]
     async fn ctrl_c_during_a_reply_ends_the_conversation() {
         let cli = Cli::parse_from(["primer"]);
-        let mut dm = dialogue_manager_with_backend(std::sync::Arc::new(HangingBackend));
+        // The interrupt fires once the reply is under way, not on a timer.
+        let entered = std::sync::Arc::new(tokio::sync::Notify::new());
+        let mut dm =
+            dialogue_manager_with_backend(std::sync::Arc::new(HangingBackend(entered.clone())));
         let lines = spawn_line_reader(Cursor::new("why is the sky blue?\n"));
-        let interrupt = tokio::time::sleep(std::time::Duration::from_millis(50));
+        let interrupt = entered.notified();
         let ending = read_lines(
             &cli,
             &mut dm,
@@ -324,7 +329,8 @@ mod tests {
         assert_eq!(dm.session.turns.len(), 1);
     }
 
-    struct HangingBackend;
+    /// Signals when a reply is asked for, then never answers.
+    struct HangingBackend(std::sync::Arc<tokio::sync::Notify>);
 
     #[async_trait::async_trait]
     impl primer_core::inference::InferenceBackend for HangingBackend {
@@ -339,6 +345,7 @@ mod tests {
             _: &primer_core::inference::Prompt,
             _: &primer_core::inference::GenerationParams,
         ) -> primer_core::error::Result<primer_core::inference::TokenStream> {
+            self.0.notify_one();
             std::future::pending().await
         }
     }

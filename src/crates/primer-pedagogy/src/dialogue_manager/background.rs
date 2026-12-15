@@ -25,6 +25,30 @@ use super::{
     apply_comprehension, apply_extraction, merge_concepts_into_turn,
 };
 
+/// Wait up to `timeout` for the task in `slot`, in place. `None` when no
+/// task is pending. The handle leaves the slot only once the wait has ended
+/// (the task finished, or the timeout passed), so a caller dropped mid-wait
+/// leaves it for the next drain. A Ctrl+C or a cancelled reply drops the
+/// turn's future during this wait; `close_session` must still find the
+/// task, or the exchange's analysis rows are lost when the process exits
+/// (issue #470).
+async fn settle<T>(
+    slot: &mut Option<tokio::task::JoinHandle<T>>,
+    timeout: std::time::Duration,
+) -> Option<(
+    tokio::task::AbortHandle,
+    std::result::Result<
+        std::result::Result<T, tokio::task::JoinError>,
+        tokio::time::error::Elapsed,
+    >,
+)> {
+    let task = slot.as_mut()?;
+    let abort = task.abort_handle();
+    let result = tokio::time::timeout(timeout, task).await;
+    *slot = None;
+    Some((abort, result))
+}
+
 impl DialogueManager {
     /// Drain only the classifier task and apply its outcome.
     ///
@@ -34,7 +58,8 @@ impl DialogueManager {
     /// setting up a post-response chain.
     #[cfg(test)]
     pub(super) async fn await_pending_classification(&mut self) {
-        let outcome = self.drain_classification().await;
+        let timeout = self.classifier_settings.blocking_timeout;
+        let outcome = settle(&mut self.classify_task, timeout).await;
         self.apply_classification_outcome(outcome);
     }
 
@@ -50,47 +75,19 @@ impl DialogueManager {
     pub(super) async fn await_pending_background(&mut self) {
         let post_response_timeout =
             self.extractor_settings.blocking_timeout + self.comprehension_settings.blocking_timeout;
-        let classify_fut = self.drain_classification();
-        let post_response_fut = self.drain_post_response();
-        let (classify_outcome, post_response_outcome) =
-            tokio::join!(classify_fut, post_response_fut);
+        let classify_timeout = self.classifier_settings.blocking_timeout;
+        let (classify_outcome, post_response_outcome) = tokio::join!(
+            settle(&mut self.classify_task, classify_timeout),
+            settle(&mut self.post_response_task, post_response_timeout),
+        );
         self.apply_classification_outcome(classify_outcome);
-        self.apply_post_response_outcome(post_response_outcome, post_response_timeout);
+        self.apply_post_response_outcome(
+            post_response_outcome.map(|(_, result)| result),
+            post_response_timeout,
+        );
     }
 
-    /// Take the classifier handle out of `self` and return a `'static`
-    /// future that awaits it with timeout. Captures the abort handle so
-    /// the apply step can abort on timeout. Returns `None` immediately
-    /// if no task is pending.
-    fn drain_classification(
-        &mut self,
-    ) -> impl std::future::Future<Output = ClassificationOutcome> + use<> {
-        let task = self.classify_task.take();
-        let timeout = self.classifier_settings.blocking_timeout;
-        async move {
-            let task = task?;
-            let abort = task.abort_handle();
-            let result = tokio::time::timeout(timeout, task).await;
-            Some((abort, result))
-        }
-    }
-
-    /// Take the post-response handle out of `self` and return a `'static`
-    /// future that awaits it with the combined extractor + comprehension
-    /// timeout. Returns `None` immediately if no task is pending.
-    fn drain_post_response(
-        &mut self,
-    ) -> impl std::future::Future<Output = PostResponseOutcome> + use<> {
-        let task = self.post_response_task.take();
-        let timeout =
-            self.extractor_settings.blocking_timeout + self.comprehension_settings.blocking_timeout;
-        async move {
-            let task = task?;
-            Some(tokio::time::timeout(timeout, task).await)
-        }
-    }
-
-    /// Apply a classifier outcome (from `drain_classification`) to `self`.
+    /// Apply a classifier outcome (from [`settle`]) to `self`.
     fn apply_classification_outcome(&mut self, outcome: ClassificationOutcome) {
         let Some((abort, result)) = outcome else {
             return;
@@ -119,7 +116,7 @@ impl DialogueManager {
         }
     }
 
-    /// Apply a post-response outcome (from `drain_post_response`) to `self`.
+    /// Apply a post-response outcome (from [`settle`]) to `self`.
     /// `timeout` is only used for the timeout-warning log line.
     fn apply_post_response_outcome(
         &mut self,
