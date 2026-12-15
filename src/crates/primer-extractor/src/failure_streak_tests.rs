@@ -110,6 +110,9 @@ async fn wrong_shape_json_and_all_dropped_concepts_extend_the_streak() {
     }
 }
 
+/// Far longer than the 10 ms cap under test, far shorter than a CI job.
+const TEST_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Accepts every call and never answers.
 struct HangingBackend;
 
@@ -136,6 +139,7 @@ impl InferenceBackend for HangingBackend {
 async fn a_call_that_never_returns_is_cut_off_and_counted() {
     let settings = ExtractorSettings {
         call_timeout: std::time::Duration::from_millis(10),
+        blocking_timeout: std::time::Duration::ZERO,
         ..ExtractorSettings::default()
     };
     let extractor = LlmConceptExtractor::new(Arc::new(HangingBackend), "m".into(), settings);
@@ -145,7 +149,11 @@ async fn a_call_that_never_returns_is_cut_off_and_counted() {
         primer_turn: &primer,
         recent_turns: &[],
     };
-    let extraction = extractor.extract(ctx).await.unwrap();
+    // The outer limit makes a missing cap a failure, not a hung test run.
+    let extraction = tokio::time::timeout(TEST_LIMIT, extractor.extract(ctx))
+        .await
+        .expect("the call cap did not fire")
+        .unwrap();
     assert!(extraction.child_concepts.is_empty() && extraction.primer_concepts.is_empty());
     assert_eq!(extractor.consecutive_failures(), 1);
 }

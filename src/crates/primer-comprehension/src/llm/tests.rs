@@ -484,6 +484,9 @@ fn depth_names_match_without_regard_to_case() {
     assert_eq!(depth_from_name("Guru"), None);
 }
 
+/// Far longer than the 10 ms cap under test, far shorter than a CI job.
+const TEST_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Accepts every call and never answers.
 struct HangingBackend;
 
@@ -510,16 +513,21 @@ impl InferenceBackend for HangingBackend {
 async fn a_call_that_never_returns_is_cut_off_and_counted() {
     let settings = ComprehensionSettings {
         call_timeout: std::time::Duration::from_millis(10),
+        blocking_timeout: std::time::Duration::ZERO,
         ..ComprehensionSettings::default()
     };
     let classifier =
         LlmComprehensionClassifier::new(Arc::new(HangingBackend), "m".into(), settings);
     let (child, primer) = (turn(Speaker::Child, "?"), turn(Speaker::Primer, "?"));
     let candidates = vec!["gravity".to_string()];
-    let result = classifier
-        .classify(ctx(&child, &primer, &candidates))
-        .await
-        .unwrap();
+    // The outer limit makes a missing cap a failure, not a hung test run.
+    let result = tokio::time::timeout(
+        TEST_LIMIT,
+        classifier.classify(ctx(&child, &primer, &candidates)),
+    )
+    .await
+    .expect("the call cap did not fire")
+    .unwrap();
     assert!(result.assessments.is_empty());
     assert_eq!(classifier.consecutive_failures(), 1);
 }

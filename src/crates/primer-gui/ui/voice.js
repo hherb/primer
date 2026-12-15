@@ -56,8 +56,10 @@
 
   // start_voice_mode rebuilds the session (and its backend), so its
   // SessionInfo carries a fresh backend notice + served identity (#347).
-  // The bubbles on screen belong to the session it closed: they must not
-  // keep turn indices the new session will hand out again (#441).
+  // It normally continues the open session (#456), so the bubbles on
+  // screen keep their turn indices; if the continuation failed, the resync
+  // detaches them, so they can't carry indices the fresh session will hand
+  // out again (#441).
   function renderStartedSession(info) {
     if (info && window.primerRenderSessionInfo) window.primerRenderSessionInfo(info);
     if (window.primerResyncTurnIndices) window.primerResyncTurnIndices();

@@ -244,9 +244,16 @@ pub(crate) async fn close_session_inner(state: &AppState) -> Result<(), String> 
 pub(crate) async fn open_session_copy(
     state: &AppState,
 ) -> Option<primer_core::conversation::Session> {
-    let guard = state.session.lock().await;
-    let active = guard.as_ref()?;
-    let session = active.dialogue_manager.lock().await.session.clone();
+    // The session lock is released before the wait for the dialogue
+    // manager, which a reply in flight holds until it ends: the sidebar
+    // commands need `state.session` meanwhile.
+    let dm = state
+        .session
+        .lock()
+        .await
+        .as_ref()
+        .map(|active| std::sync::Arc::clone(&active.dialogue_manager))?;
+    let session = dm.lock().await.session.clone();
     Some(session)
 }
 

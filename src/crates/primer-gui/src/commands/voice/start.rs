@@ -22,8 +22,9 @@ use std::sync::{Arc, atomic::Ordering};
 /// local backends (mic + speaker + VAD + STT + TTS) *before* closing the
 /// active text session, so a failure there leaves the user's session and
 /// the sticky toggle as they were (issue #366). Only then does it close
-/// the text session, build the new session and spawn the shared voice
-/// loop. The active session is moved into `state.session`
+/// the text session, rebuild the session stack, continue the conversation
+/// that was open on it (issue #456) and spawn the shared voice loop. The
+/// active session is moved into `state.session`
 /// (so sidebar / learner-state commands keep working) and the loop
 /// handle is moved into `state.voice`.
 ///

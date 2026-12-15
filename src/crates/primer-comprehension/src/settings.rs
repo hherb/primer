@@ -28,7 +28,8 @@ pub struct ComprehensionSettings {
     /// counted as a failure (issue #457 item 1). Much longer than
     /// `blocking_timeout`, so a slow call still completes after the
     /// dialogue manager stops waiting for it; it only ends a call that
-    /// never returns.
+    /// never returns. A `blocking_timeout` set longer than this is used
+    /// instead.
     pub call_timeout: Duration,
     pub generation_max_tokens: u32,
     pub generation_temperature: f32,
@@ -64,6 +65,10 @@ mod tests {
     fn defaults_match_consts() {
         let s = ComprehensionSettings::default();
         assert!(s.call_timeout > s.blocking_timeout);
+        assert_eq!(
+            s.call_timeout,
+            Duration::from_millis(primer_core::consts::pedagogy::SUBSYSTEM_CALL_TIMEOUT_MS)
+        );
         assert_eq!(
             s.blocking_timeout,
             Duration::from_millis(consts::DEFAULT_BLOCKING_TIMEOUT_MS)

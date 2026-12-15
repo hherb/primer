@@ -23,11 +23,12 @@ use crate::types::SessionInfo;
 /// Constructs the JNI bridge and runs the mic-permission check *before*
 /// closing any active text/voice session, so a failure there keeps the
 /// user's session (issue #366). Then builds the active dialogue manager via
-/// the shared wiring (identical to text mode), and only then the Android
-/// voice backends, whose recognizer task arms the mic as soon as it is
-/// spawned — so nothing is captured while the session builds. Finally it
-/// spawns the shared voice loop. Returns a [`SessionInfo`] so the frontend
-/// shows the same learner/backend identity as text mode.
+/// the shared wiring (identical to text mode), continues the conversation
+/// that was open (issue #456), and only then builds the Android voice
+/// backends, whose recognizer task arms the mic as soon as it is spawned —
+/// so nothing is captured while the session builds. Finally it spawns the
+/// shared voice loop. Returns a [`SessionInfo`] so the frontend shows the
+/// same learner/backend identity as text mode.
 #[tauri::command]
 pub async fn start_voice_mode_android<R: tauri::Runtime>(
     state: tauri::State<'_, AppState>,
@@ -96,6 +97,8 @@ pub async fn start_voice_mode_android<R: tauri::Runtime>(
     // 3a. Build the Android voice backends. After step 3 on purpose: this
     //     spawns the recognizer task, which arms the mic at once, and its
     //     only fallible step (locale coverage) cannot fail for one locale.
+    //     (If it ever did, the continued session would be dropped without
+    //     a close, so it would stay un-ended in the picker.)
     let android = crate::voice::backends_android::build_android_backends(bridge, locale)
         .map_err(|e| StartVoiceModeError::from(format!("android backend init: {e}")))?;
     let crate::voice::backends_android::AndroidVoiceBackends {

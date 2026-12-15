@@ -126,8 +126,8 @@ mod tests {
         }
     }
 
-    /// `start_voice_mode` replaces the session; the bubbles on screen
-    /// belong to the old one.
+    /// `start_voice_mode` normally continues the session (#456); when that
+    /// failed, the bubbles on screen belong to the old one.
     #[test]
     fn starting_voice_mode_resyncs_the_indices() {
         assert!(APP_JS.contains("window.primerResyncTurnIndices  = resyncTurnIndices;"));
@@ -139,6 +139,40 @@ mod tests {
         assert!(
             body.contains("if (window.primerResyncTurnIndices) window.primerResyncTurnIndices();")
         );
+    }
+
+    /// Issue #456: both voice starts copy the open session before anything
+    /// can close it, and continue it on the rebuilt stack before the
+    /// responder takes the dialogue manager. Dropping either call compiles
+    /// and brings back "voice mode forgets the conversation".
+    #[test]
+    fn both_voice_starts_continue_the_open_session() {
+        for (name, src, teardown) in [
+            (
+                "start.rs",
+                include_str!("commands/voice/start.rs"),
+                "stop_voice_mode_inner(&state, false)",
+            ),
+            (
+                "voice_android.rs",
+                include_str!("commands/voice_android.rs"),
+                "close_session_inner(&state)",
+            ),
+        ] {
+            let at = |needle: &str| {
+                src.find(needle)
+                    .unwrap_or_else(|| panic!("{name}: missing {needle}"))
+            };
+            let copy = at("open_session_copy(&state)");
+            assert!(copy < at(teardown), "{name}: copy after {teardown}");
+            assert!(copy < at("close_session_inner(&state)"), "{name}");
+            let resume = at("continue_open_session(&active_session, open_session)");
+            assert!(
+                at("build_active_session(&state.home, &cfg)") < resume,
+                "{name}"
+            );
+            assert!(resume < at("ArcDmResponder::new("), "{name}");
+        }
     }
 
     /// An observer built with its own slot would compile, and every event
