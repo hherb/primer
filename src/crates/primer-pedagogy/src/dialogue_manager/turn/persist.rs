@@ -8,9 +8,10 @@ impl DialogueManager {
     /// Step 5. Save the session unconditionally (when storage is set);
     /// save the learner only when `learner_dirty` (gating per-turn
     /// SQLite write transactions). Lifecycle events save the learner
-    /// unconditionally — that path is in `lifecycle.rs`. Both saves here
-    /// count in `save_streak`, so a store that keeps refusing them is
-    /// reported (issue #469); the lifecycle saves are not counted.
+    /// unconditionally — that path is in `lifecycle.rs`. Each save here
+    /// counts in a streak of its own, so a store that keeps refusing
+    /// either is reported (issue #469); the lifecycle saves are not
+    /// counted.
     ///
     /// When an embedder is configured, also fire-and-forget a task that
     /// embeds the most-recent (child, primer) turns and stores their
@@ -30,7 +31,7 @@ impl DialogueManager {
             );
             let saved = store.save_session(&self.session).await;
             // Counted so an unwritable store is reported (issue #469).
-            self.save_streak.call().ok = saved.is_ok();
+            self.session_save_streak.call().ok = saved.is_ok();
             match saved {
                 Ok(()) => tracing::debug!(
                     target: "primer_pedagogy::persistence",
@@ -51,7 +52,7 @@ impl DialogueManager {
             && let Some(ref ls) = self.learner_store
         {
             let saved = ls.save_learner(&self.learner).await;
-            self.save_streak.call().ok = saved.is_ok();
+            self.learner_save_streak.call().ok = saved.is_ok();
             if let Err(e) = saved {
                 tracing::warn!("learner save failed (per-turn): {e}");
             } else {

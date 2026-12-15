@@ -137,8 +137,8 @@ pub fn subsystem_failure_notice(failing: &[Subsystem]) -> Option<String> {
     if failing.contains(&Subsystem::SessionStorage) {
         sentences.push(format!(
             "The session database refused {SUBSYSTEM_FAILURE_NOTICE_STREAK} or more saves in a \
-             row, so the conversation, the learner model and the engagement, concept and \
-             comprehension records are not being kept. Check \
+             row, so some or all of the conversation, the learner model and the engagement, \
+             concept and comprehension records are not being kept. Check \
              that its file and folder are writable and the disk is not full; the log has the \
              errors."
         ));

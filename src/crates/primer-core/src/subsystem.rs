@@ -17,9 +17,9 @@ pub enum Subsystem {
     ConceptExtractor,
     ComprehensionClassifier,
     /// Not a subsystem of its own: the session (and learner) store, when
-    /// it keeps refusing saves: of the turns and the learner model (issue
+    /// it keeps refusing saves: of the turns or of the learner model (issue
     /// #469), or of what the three above produced (issue #457 item 3). The
-    /// dialogue manager owns this streak, because the saves are its.
+    /// dialogue manager owns these streaks, because the saves are its.
     SessionStorage,
 }
 
