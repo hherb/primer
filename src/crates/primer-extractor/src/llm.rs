@@ -70,9 +70,20 @@ impl ConceptExtractor for LlmConceptExtractor {
             max_retry_attempts: None,
             secondary_served: None,
         };
-        let raw = match self.backend.generate(&prompt, &params).await {
-            Ok(r) => r,
-            Err(e) => {
+        // Never shorter than the wait the dialogue manager was told to
+        // allow: a `blocking_timeout` raised past the cap raises the cap.
+        let call_timeout = self
+            .settings
+            .call_timeout
+            .max(self.settings.blocking_timeout);
+        let reply = tokio::time::timeout(call_timeout, self.backend.generate(&prompt, &params));
+        let raw = match reply.await {
+            Ok(Ok(r)) => r,
+            Err(_) => {
+                warn!(extractor = %self.identifier, ?call_timeout, "extractor backend call timed out");
+                return Ok(ConceptExtraction::empty());
+            }
+            Ok(Err(e)) => {
                 warn!(extractor = %self.identifier, error = ?e, "extractor backend call failed");
                 return Ok(ConceptExtraction::empty());
             }

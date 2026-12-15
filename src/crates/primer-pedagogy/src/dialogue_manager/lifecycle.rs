@@ -235,11 +235,11 @@ impl DialogueManager {
     /// dead server shows only in the log. Read live: a call counts when it
     /// ends, which for a turn's background calls is normally during the
     /// next turn. A classifier call cut off at its blocking timeout counts
-    /// as a failure; an extractor or comprehension call that never returns
-    /// is not counted (issue #457). `Subsystem::SessionStorage` is named
-    /// when the stores refused that many saves of one kind in a row: of the
-    /// turns, of the learner model, or of the analysis results (issues #457
-    /// item 3, #469).
+    /// as a failure, and so does an extractor or comprehension call cut off
+    /// at its `call_timeout` (issue #457 item 1). `Subsystem::SessionStorage`
+    /// is named when the stores refused that many saves of one kind in a
+    /// row: of the turns, of the learner model, or of the analysis results
+    /// (issues #457 item 3, #469).
     pub fn failing_subsystems(&self) -> Vec<Subsystem> {
         super::apply::at_failure_streak(
             // Hand-listed: a new `Subsystem` variant needs an entry here.
