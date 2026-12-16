@@ -1,81 +1,69 @@
 # Primer — Next Session Brief
 
 **Audience:** future Claude Code session continuing work on this repo.
-**Last updated:** 2026-12-15 (UTC): the five code PRs had a final review pass, each got a follow-up commit (see "Final-check pass" below), and all five were then merged one after another.
+**Last updated:** 2026-12-16 (UTC): three code PRs are open. #480 (the #479 fix) and #481 (Tauri 2.13.1 + AGP 9) are stacked; #482 (a download flush fix) is independent.
 
-**#473–#477 are merged** (2026-12-15, squash commits on `main`): #473 `9746e07`, #474 `f421589`, #475 `db26113`, #476 `45e6db5`, #477 `94ad3f8`. Issues #469, #470, #472 and #456 are CLOSED. Only the docs PR with this brief (`docs/next-session-2026-12-12`) was open at close.
+**Open at close:** #480 (`fix/479-dropped-turn-analysis`), #481 (`chore/445-agp9`, base = #480's branch), #482 (`fix/download-partial-flush`, from `main`, any order) and the docs PR with this brief (`docs/next-session-2026-12-16`, from `main`, touches only this file and its handoff copy). **Merge #480, then #481.** Issues #479, #445 and #135 close when their PRs reach `main`.
 
 **Since the last brief:**
-- **#467, #468 and the docs PR #471 are merged.** #465 is CLOSED; #457 was closed by #468's merge although item 1 was still open (now #476).
-- **No new issues at session start.** Sweep and inline-test detector unchanged.
-- **Owner decisions taken at session start** (asked and answered):
-  - **#470:** the text REPL reads stdin on a blocking reader thread and `select!`s on the line and Ctrl+C.
-  - **#457 item 1:** cap the subsystem call (not the HTTP clients).
-  - **#456:** voice mode continues the open session.
+- **#473–#477 and the docs PR #478 are merged.** Nothing was open at session start and no new issues had been filed.
+- **Sweep and inline-test detector unchanged.**
+- **Finding at session start: #445 (AGP 9) was no longer blocked.** Tauri 2.12.0 moved its Android library off the `kotlinOptions` DSL, and Tauri CLI 2.13.0's template is on AGP 9.5.2. The same Tauri bump clears #135 (the glib advisory), which the issue expected to need Tauri 3.
 - **Decisions taken without the owner** (each flagged in its PR):
-  - **#474:** the open / resume / close saves are not counted in the save streak.
-  - **#476:** the cap is 60 s (`SUBSYSTEM_CALL_TIMEOUT_MS`), not exposed as a CLI flag or GUI setting.
-  - **#475:** a second Ctrl+C during the close exits with status 130.
-  - **#477:** a failed continuation is logged and voice mode starts on a fresh session instead of failing.
-  - **Final-check pass, #474:** one streak per kind of save (session, learner, analysis) instead of one shared streak; the notice says "some or all of".
-  - **Final-check pass, #475:** a Ctrl+C whose close completes still exits 0 (only a second Ctrl+C during the close exits 130). Documented, not changed; say so if an interrupted run should exit 130.
-  - **Final-check pass, #476:** a `blocking_timeout` set longer than the 60 s cap raises the cap to match.
-- **Issue filed in the final-check pass:** #479 (a turn dropped after its reply streamed keeps the reply but never gets its analysis rows).
+  - **#480:** a dropped turn's save and analysis are finished at the next drain (the next turn, a resume or the close). The issue suggested spawning the tasks before the summary call instead; see the PR for why not.
+  - **#481:** done this session because the last brief listed it as next once unblocked. The versions are those of Tauri CLI 2.13's template, not the newest of each. The installed Tauri CLI (2.11.1) was not upgraded.
+- **No issues filed this session.** One flaw found on the way (a flaky download test with a missing flush behind it) was fixed at once in #482.
 
 ## What we shipped this session
 
 > SHAs are branch-tip commits as pushed; squash-merge gives new ones on `main`.
 
-### #473 — `1ab1494`, review fix `eeb4ee1`: the concept save is counted only when there are concepts (closes #472)
-- **Bug:** step 2 of the post-response task called `update_exchange_concepts` with two empty lists; the store returns `Ok` untouched, which reset the #468 streak, so with no concepts (stub backend, failing extractor, small talk) the session-store notice never appeared.
-- **Fix:** `turn/spawn_tasks.rs` saves and counts only when a list is non-empty. `ConceptCapturingStore::update_exchange_concepts` returns `Ok` for two empty lists before it can refuse, like the real store.
-- **Test:** `analysis_saves_the_store_keeps_refusing_are_reported` failed with the mock fix alone (checked) and passes with the fix.
-- **Final-check pass:** `a_refused_concept_save_extends_the_streak` (since the mock stopped counting empty saves, no test refused a concept save). The docs say "up to three" saves an exchange, not "one to three".
+### #480 — `ca36e64`: a turn dropped after its reply still gets its save and analysis (closes #479)
+- **Bug:** a caller can drop `respond_to_streaming` at any `.await` (the CLI's Ctrl+C, a voice-mode Stop, the GUI's cancel). Dropped during the summary call or the per-turn save, the reply was already in the session but the classifier and the extractor → comprehension tasks were never spawned. That exchange got no analysis rows and no learner-model update.
+- **Fix:** `analysis_owed` is set in the step that records the reply and cleared by `spawn_analysis_tasks` (`turn/spawn_tasks.rs`, now the one entry point for step 6). `finish_dropped_turn` (`turn/mod.rs`) runs the save and the spawns when the flag is still set. It is called at the top of `await_pending_background`, so the next turn, a resume and the close all finish a dropped turn before they wait for its tasks.
+- **Order:** the save runs before the spawns, because the tasks' own saves need the turn rows on disk. A normal turn is unchanged.
+- **Tests:** new `dialogue_manager/tests/dropped_turn_tests.rs` (191 lines), over a real in-memory `SqliteSessionStore` and a backend whose first `summarize` never returns: `the_close_analyses_a_turn_dropped_after_its_reply`, `the_next_turn_analyses_a_turn_dropped_after_its_reply`, `a_completed_turn_is_analysed_once`. The first two failed before the fix (0 classification rows).
+- **Docs:** CLAUDE.md (the `respond_to_streaming` bullet and the test-file list), `docs/devel/06`.
 
-### #474 — `e175d8c`, review fix `d633b8a`: the turn and learner saves are counted (closes #469)
-- **Fix:** `turn/persist.rs` counts `save_session` and the dirty-gated `save_learner`. Renamed `Subsystem::AnalysisStorage` → `Subsystem::SessionStorage`.
-- **Final-check pass (a regression the review caught):** the first version put every save in one shared `save_streak`. `save_session` succeeds on every turn of a healthy store, so it reset the count before it was read: a store refusing only the analysis saves (what #468 reports) or only the learner saves was never reported. Now there are three streaks, `session_save_streak`, `learner_save_streak` and `analysis_save_streak`, and `failing_subsystems()` names `SessionStorage` when any one reaches the threshold. The notice says "some or all of the conversation, the learner model and the engagement, concept and comprehension records are not being kept".
-- **Tests:** `saves_the_store_keeps_refusing_are_reported` (three exchanges: one refused save of each kind per exchange), `learner_saves_the_store_keeps_refusing_are_reported` (no session store), `a_good_session_save_does_not_hide_refused_learner_saves` (both stores wired, as the binaries do), `a_good_session_save_does_not_hide_refused_analysis_saves`, and #473's `a_refused_concept_save_extends_the_streak` ported to the renamed fixture. `ConceptCapturingStore` has two switches: `refuse_saves` (everything) and `refuse_analysis_saves`.
-- **Docs:** CLAUDE.md, README, ROADMAP, `docs/devel/06`.
+### #481 — `10b1eb1`: Tauri 2.13.1, AGP 9.5.2, Gradle 9.9.2, Kotlin Gradle plugin 2.2.10 (closes #445, #135)
+- **`Cargo.lock`:** `cargo update -p tauri --precise 2.13.1` (from 2.11.2; wry 0.58.2, tao 0.38.0). About 60 packages added or removed.
+- **glib:** the Linux webview stack moved to gtk 0.19 / glib 0.22.11, above the first patched version for RUSTSEC-2024-0429 (0.20.0). The lock holds one `glib`.
+- **Minimum Rust:** 1.92 (Tauri 2.13's `rust-version`), was 1.88. The pin stays at 1.100.
+- **`gen/android`:** AGP 8.13.2 → 9.5.2 (root and `buildSrc`), Kotlin Gradle plugin 2.1.21 → 2.2.10, Gradle wrapper 9.5.1 → 9.9.2.
+- **`gradle.properties`:** `android.builtInKotlin=false` and `android.newDsl=false`, as in Tauri's template.
+- **`app/build.gradle.kts`:** Java pinned to 1.8 in `compileOptions`. Without it the Kotlin compile fails: AGP 9 defaults Java to 11, the Kotlin target is 1.8.
+- **Docs:** CLAUDE.md ("Project shape"), `docs/devel/01-getting-started.md`, the comment in `rust-toolchain.toml`.
 
-### #475 — `6e20a95`, review fixes `e003a9b` + `ed0fda3`: Ctrl+C closes the session (closes #470)
-- **Text REPL:** `repl::spawn_line_reader` reads stdin on a detached `std::thread` (not `spawn_blocking`, which would hold up runtime shutdown); `read_lines` `select!`s on the next line and `interrupt::ctrl_c()`, at the prompt and during a reply (the reply is dropped like a mid-stream error).
-- **`--speech`:** new `primer_speech::voice_loop::run_loop_borrowed_until(…, stop)`; the CLI sends the stop on Ctrl+C and `main.rs` closes as after a quit phrase.
-- **New `primer-cli/src/interrupt.rs`:** `ctrl_c()` and `close_session` (a second Ctrl+C exits with `EXIT_INTERRUPTED` = 130). Needed because once a listener is installed, SIGINT no longer kills the process.
-- **Tests:** `the_session_is_closed_on_ctrl_c_at_the_prompt`, `ctrl_c_during_a_reply_ends_the_conversation`, `borrowed_loop_returns_on_an_external_stop` (primer-speech).
-- **Smoke run:** built binary, `--backend stub`, pipe held open, one exchange, `kill -INT` → `ended_at` set.
-- **Final-check pass (a gap the review caught):** `await_pending_background` took both task handles out of the dialogue manager before waiting on them. A Ctrl+C (or a cancelled reply) during that start-of-turn wait dropped the handles, `close_session` then waited for nothing, and the previous exchange's analysis rows were lost when the process exited. `background.rs::settle` now waits in place and clears the slot only once the wait has ended (finished or timed out); `drain_classification` / `drain_post_response` are gone. Test: `a_turn_dropped_mid_wait_leaves_its_tasks_for_the_close` (fails with the old take-first order, checked). This also helps the GUI's cancel.
-- **Also:** `ctrl_c_during_a_reply_ends_the_conversation` fires its interrupt when the backend is entered (a `Notify`), not on a 50 ms timer. Docs name `run_loop_borrowed_until`.
-
-### #476 — `665da8f`, review fix `fb71b79`: an extractor or comprehension call that never returns is cut off and counted (#457 item 1)
-- `ExtractorSettings` / `ComprehensionSettings` gain `call_timeout` (default `primer_core::consts::pedagogy::SUBSYSTEM_CALL_TIMEOUT_MS` = 60 s); `LlmConceptExtractor` / `LlmComprehensionClassifier` wrap `backend.generate` in `tokio::time::timeout`. On expiry: `warn!`, empty result, and the dropped call counts through the existing guard.
-- **Tests:** `a_call_that_never_returns_is_cut_off_and_counted` in both crates; `defaults_match_consts` asserts `call_timeout > blocking_timeout`.
-- **Final-check pass:** the cap used is `call_timeout.max(blocking_timeout)`. The hang tests carry a 5 s test-side limit, so a missing cap fails with a message instead of stalling the run; `defaults_match_consts` pins the const.
-
-### #477 — `2d1dd82`, review fix `8e06876`: voice mode continues the open session (closes #456)
-- `commands/session/lifecycle.rs`: `open_session_copy` (taken before step 0, because stopping a running loop drops the session), `continue_session` (stored copy, or the in-memory one under `no_persist`, through the picker's `resume_session` path) and the soft `continue_open_session`. Called from `start_voice_mode` and `start_voice_mode_android`. `SessionInfo.session_id` is now set on a voice start.
-- **Tests:** `a_rebuilt_stack_continues_the_open_session` (persisted and `no_persist`), `there_is_no_session_to_continue_when_none_is_open`. A successful start needs real audio devices, so the call sites are not executed by any test.
-- **Final-check pass:** `voice_turn_index_contract::both_voice_starts_continue_the_open_session` pins the two call sites by source text (copy before any teardown, continue after the rebuild and before the responder). `open_session_copy` releases `state.session` before it waits for the dialogue manager. Comments that still said voice start replaces the session are corrected. A voice start in a session longer than the context window can wait on one summary call, like a picker resume.
-- **Docs:** CLAUDE.md, README (voice-mode bullet; also the long-stale "voice mode is a placeholder" line), `ui/app.js` / `ui/voice.js` comments.
+### #482 — `93a3a02`: a partial download is flushed before an error is returned
+- **Found in #481's first CI run:** `voice::download::tests::stream_to_path_preserves_partial_on_midstream_network_error` failed once on Linux (the partial held 0 bytes instead of 50). The HTTP crates did not change in #481, the job passed on a re-run, and the test never failed in 2700 local runs. So: a flaky test, not caused by the bump.
+- **Production fix:** `stream_to_path` (`primer-gui/src/voice/download.rs`) flushed the partial only on success. tokio's `File` finishes a write in the background, so after an error the function could return before the last chunk was on disk; the next attempt's size check could then be too small and the resume would append bytes the file already has. The flush now runs on every exit; a stream error wins over a flush error.
+- **Test fix:** the test's server closes only after the client's progress callback has reported the 50 bytes.
+- **Which of the two caused the CI failure is not known;** it could not be reproduced.
 
 ### Checks run
-- **#473:** `cargo test -p primer-pedagogy --lib` (231), clippy pedagogy + core, fmt.
-- **#474:** `cargo test --workspace` (1598 pass), `cargo clippy --workspace --all-targets -D warnings`, fmt.
-- **#475:** `cargo test -p primer-cli` (30) and `--features speech` (40); `primer-speech --features voice-loop --lib` (139); clippy on primer-cli default / `--no-default-features` / `speech` / `speech,macos-native` / `speech,macos-native-26` and primer-speech `voice-loop`; rustdoc primer-cli (default, speech) and the full primer-speech arm; the smoke run.
-- **#476:** `cargo test --workspace` (1599), workspace clippy, workspace rustdoc gate, fmt.
-- **#477:** `cargo test -p primer-gui --lib` default (277) / `speech` (336) / `--no-default-features --features android-native` (290); clippy on the three arms; rustdoc default + speech.
-- **Final-check pass (2026-12-15):** ten review agents over the six PRs, then per PR: `cargo test` + `clippy --all-targets -D warnings` on the touched crates (#473 pedagogy 232 + core 211; #474 pedagogy 235, engine 133; #475 pedagogy 232, cli 30, rustdoc; #476 extractor 18, comprehension 24, pedagogy 231; #477 primer-gui default 278, `speech --lib voice` 79, `android-native --lib voice` 34, rustdoc default + speech). No full-workspace run locally; CI ran it on each head.
-- **Merge pass (2026-12-15, owner-authorised):** `main` requires an up-to-date branch (`required_status_checks.strict`), so each PR in turn got `main` merged in, the touched crates re-tested locally, and was squash-merged only after every check on that head passed, CodeQL included (about 15 minutes a round; the CI workflow itself takes about 5).
+- **#480:** `cargo test -p primer-pedagogy --lib` (239); `cargo test --workspace` (1612 passed, 0 failed); `cargo clippy --workspace --all-targets -- -D warnings`; the workspace rustdoc gate; fmt. CI on the PR: all checks passed.
+- **#481:**
+  - `cargo-tauri android build --apk --debug --target aarch64 -- --no-default-features` built `app-universal-debug.apk`. In it: `extractNativeLibs=true` (aapt2), `org/theprimer/gui/PrimerSpeech` in the dex.
+  - `./gradlew :app:compileArm64DebugKotlin`: `BUILD SUCCESSFUL`.
+  - `cargo test --workspace` (1612); `cargo test -p primer-gui --lib` default 278, `speech` 337, `--no-default-features --features android-native` 291.
+  - `cargo clippy --workspace --all-targets -- -D warnings`, plus `primer-gui` with `speech` and with `android-native`; the workspace rustdoc gate.
+  - **CI on the PR: all 7 checks pass.** The Linux jobs built the new gtk / webkit / glib crates with the existing `apt` list. The first run failed on the flaky download test (#482); the re-run passed. CodeQL has not run on #481 because its base is not `main`; it runs once GitHub retargets the PR.
+- **#482:** `cargo test -p primer-gui --features speech --lib voice::download` (22), repeated 200 times with 0 failures; `cargo test -p primer-gui --lib` (278); clippy on the `speech` arm; fmt. CI on the PR: the build, test and clippy jobs pass (the Linux job that failed in #481's first run included); `Analyze (rust)` was still running at close.
+- **Desktop launch:** `src/target/debug/primer-gui` started and stayed up for 10 s with no output and no warning in `gui.log`; the window was not looked at.
+- **Not run:** any device; the `qnn` and `android-native` APK builds; the feature arms of other crates for #481 (`primer-speech`, `primer-inference`, `primer-cli` do not depend on Tauri).
 
 ### Per-session sweep
 - **Inline-test detector:** clean.
-- **Oversized production files:** `primer-speech/src/macos/stt.rs` 504, `primer-inference/src/cloud.rs` 503. Unchanged. `primer-cli/src/repl.rs` grew to 345.
+- **Oversized production files:** `primer-speech/src/macos/stt.rs` 504, `primer-inference/src/cloud.rs` 503. Unchanged. `turn/mod.rs` grew to 170, `turn/spawn_tasks.rs` to 305.
 
 ## What's next (concrete acceptance criteria)
 
-### 0. Done: #473–#477 are merged
-- Nothing to do. If the docs PR is still open, merge it.
-- The conflicts between them cost the owner a failed merge and four extra CI rounds; see "Stack the PRs of one session" under the lessons.
+### 0. Merge #480, then #481; #482 and the docs PR in any order
+- **#480 first.** #481 is stacked on its branch (both edit CLAUDE.md). GitHub retargets #481 to `main` when #480 merges; check that its diff then shows only the #481 files (`Cargo.lock`, five files under `gen/android`, CLAUDE.md, `docs/devel/01-getting-started.md`, `rust-toolchain.toml`).
+- **#481's Linux jobs pass** with the existing `apt` list (gtk 0.19 / webkit2gtk 3.1 / glib 0.22 built for the first time there). If `cargo check (non-default features)` fails again on `stream_to_path_preserves_partial_on_midstream_network_error` before #482 is merged, it is the flaky test: re-run the job.
+- **#482** touches only `primer-gui/src/voice/download.rs` and its tests. Check its CI, then merge it whenever.
+- **Acceptance for #481:** every check on its head passes, and after the merge the Dependabot alert for glib (#2) is closed. If the alert stays open, look at what still pulls an old glib: `cargo tree -i glib --target all`.
+- **Before relying on the APK:** install it on the RedMagic and run the first steps of the #260 checklist (item 5).
 
 ### 1. Sweep + inline-test detector: re-run EVERY session
 Commands are in the resume block.
@@ -97,16 +85,19 @@ Commands are in the resume block.
 - **Android (#260 checklist):** per-phrase speak + session-held `speaking` flag.
 
 ### 4. Host-completable issues (TDD each)
-- **#479 is the one host-completable bug open** (low frequency; details below). Other candidates, all optional:
+- **No host-completable bug is open.** `gh issue list` shows only owner- or hardware-gated issues once #480 and #481 are merged. Candidates, all optional:
+  - **#480 follow-up:** a dropped turn's analysis starts only at the next drain, so the turn after it can wait the blocking timeouts (3 s classifier, 10 s extractor + comprehension) before its reply. If that is noticed, spawn the tasks from a drop guard (the `shortcut:` comment on `finish_dropped_turn`).
   - **#475 follow-up:** the `--speech` stop is seen only at the voice loop's `select!` points; on the macOS-native build (current-thread runtime) a Ctrl+C during synchronous TTS synthesis takes effect when that phrase ends. Fine unless someone notices.
   - **#476 follow-up:** expose `call_timeout` (CLI flag + GUI setting) only if a slow local model needs more than 60 s.
   - **#474 follow-up:** the lifecycle saves (open / resume / close) are not counted; count them if a failing close ever matters.
-  - **#479:** spawn the analysis tasks as soon as the Primer turn is recorded, so a turn dropped during the summary refresh or the save still gets its rows. Mind the order: the tasks' saves need the turn rows on disk.
+  - **#481 follow-up:** upgrade the installed Tauri CLI to 2.13 (`cargo install tauri-cli --version 2.13.1 --locked`, owner's machine) and update the two docs that name 2.11.1 (`docs/devel/android-build-quickstart.md`, `docs/devel/android-test-apk-build.md`). Not needed: CLI 2.11.1 builds the APK against the 2.13.1 crate.
 - **Bump `llama-cpp-2` past 0.1.159 and drop the OpenSSL setting** (follow-up to #450; needs a GGUF, so owner-gated to *verify*).
   - **Acceptance:** `llamacpp/engine.rs` is ported to the renamed model/token API, the `llamacpp` clippy arm passes with `src/.cargo/config.toml`'s `[env]` entry removed, and `llamacpp_bench` produces tokens from a real GGUF.
-- **#445: migrate the Android project to AGP 9** (unlocks Gradle ≥ 9.6 and Kotlin Gradle plugin ≥ 2.2). Blocked on Tauri's own Android module dropping the `kotlinOptions` DSL; check before starting.
 
-### 5. See this session's changes in the real app (owner)
+### 5. See this session's and the last session's changes in the real app (owner)
+- **#481, Android:** build the APK (command in the resume block), `adb install -r` it on the RedMagic, start a session and send one message. Then the `--features qnn` build: the first NPU token must still arrive (the DSP needs `extractNativeLibs`, which is still `true` in the built manifest). Then voice mode (`--features android-native`).
+- **#481, desktop:** `cargo run -p primer-gui`, start a session, send a message, open Settings. Nothing should look or behave differently under Tauri 2.13.
+- **#480:** hard to trigger by hand. The window is the summary call, every 20 turns. If a Ctrl+C or a Stop ever lands there, the session's last exchange should still have its row in `turn_classifications`.
 - **#477:** start a text session, send two messages, turn voice mode on, ask "what did I just ask you?". The Primer should know. The session picker should then list one session, not two. Also resume a session with the sticky voice toggle on: the voice reply should use the resumed turns.
 - **#475:** `cargo run --bin primer -- --backend stub --embedder-backend none`, one exchange, Ctrl+C: the process ends, and the session in `~/.primer/<name>.db` has `ended_at` set. A second Ctrl+C while it closes exits at once. With `--speech` (microphone): Ctrl+C ends the voice loop and closes the session.
 - **#474:** the #468 banner check in item 2 now also fires with the stub backend.
@@ -139,21 +130,36 @@ Commands are in the resume block.
 - **#192:** macOS-native STT + injected TTS smoke.
 - **#170 Stages B, E and F:** the OpenRAIL-M disclosure ships before any default flip.
 - **Whisper reuse ignored test (owner, from PR #262):** run `reused_stream_does_not_bleed_prior_utterance` in `primer-speech/tests/whisper_stream_reuse.rs` with real audio.
-- **#135:** glib (blocked on Tauri 3).
 - **Other:** QNN token stability, NPU tuning, latency-routing calibration.
 
 ## Open decisions / risks
 
 ### Owner decisions needed
-- **None open.** The three questions asked at the start of this session (#456, #457 item 1, #470) were answered.
+- **None open.** The trade-off in #480 (a late analysis instead of a reordered turn) is described in its PR; say so if the delay matters.
 
-### This session (#473–#477)
+### This session (#480, #481)
+- **#480: the analysis of a dropped turn is late, not lost.** It runs at the next turn, a resume or the close. A process killed outright after the drop (no close) still loses it, as it loses the reply.
+- **#480: the turn after a dropped one can start later.** Its start-of-turn wait now covers tasks that were only just spawned: up to 3 s for the classifier and 10 s for the extractor + comprehension with the default timeouts.
+- **#480: the dropped summary call is not repeated at the close.** The next turn refreshes it (it is still due); a resume refreshes it when stale.
+- **#480: nobody has dropped a turn during a real summary call.** The tests use a backend whose `summarize` hangs.
+- **#481: the APK has not been installed or run.** The NPU path, voice mode and the webview are untested under AGP 9 and Tauri 2.13.
+- **#481: nobody has looked at the desktop app's window** under Tauri 2.13 (two minor versions of the framework, wry 0.55 → 0.58). The built binary was started once: it stayed up for 10 s, printed nothing and logged no warning, and was then stopped. That run created `~/.primer/logs/gui.log` (empty), as any launch does. Its tests pass.
+- **#481: Linux is verified by CI only** (all checks pass). CodeQL has not run on it yet (the base is not `main`).
+- **#482: the CI failure was not reproduced,** so the fix rests on reading the code: the missing flush and the test server's early close are both real, and either can produce an empty partial.
+- **#482: an error exit now waits for one flush** of the partial file. On a failing disk that adds one more I/O error to the log; the error returned is still the stream's.
+- **#481: `android.builtInKotlin=false` and `android.newDsl=false` are stopgaps** from Tauri's template. Gradle prints deprecation warnings for the old DSL on every build. Both go with Tauri 3.
+- **#481: the Tauri CLI on this machine is still 2.11.1.** It builds against the 2.13.1 crate. A CLI upgrade would regenerate nothing by itself, but `tauri android init` from a 2.13 CLI writes a different template (`compileSdk = 37`, a release `optimization` block).
+- **#481: Gradle 9.9.2 and Kotlin plugin 2.2.10 are not the newest** (9.9.3 and 2.5.0 exist). They are the versions Tauri tests with.
+- **#481: a bare `./gradlew` run after a Tauri bump fails** on the stale, untracked files under `app/src/main/java/org/theprimer/gui/generated/` until `cargo-tauri android build` has regenerated them.
+- **A slip this session, recovered:** a `git stash` was appended by mistake to a command that only inspected the APK, while the workspace gate was running in the background. `git stash pop` restored the changes within a minute. The gate's log shows it never compiled Tauri 2.11 (`grep -c 'Compiling tauri v2.11'` = 0), so its results are for the new lock file.
+
+### From #473–#477 (merged)
 - **#473:** a concept-less exchange now makes one counted analysis save (the classification) instead of two.
 - **#474: one streak per kind of save** (session, learner, analysis). The three analysis saves still share one, so one of them failing alone for its own table can be masked by the others' successes (the `shortcut:` comment on `analysis_save_streak`).
 - **#474: the notice shows after the third reply** with an unwritable store, as for a failing subsystem; sooner only when an exchange makes several analysis saves.
 - **#474: `Subsystem::AnalysisStorage` is renamed `SessionStorage`.** An exhaustive `match` outside this repo would need the new name; inside, only `subsystem_failure_notice` matches on it.
 - **#475: Ctrl+C now ends the CLI cleanly rather than killing it.** A piped run waits for the close (up to ~10 s); a second Ctrl+C exits with 130. If the handler cannot be installed, Ctrl+C keeps killing the process.
-- **#475: a reply interrupted while it streams is dropped** like a mid-stream error: the child's turn is saved, the Primer's is not. One interrupted after the stream ended (during the summary refresh or the save) keeps the reply but gets no analysis rows (#479).
+- **#475: a reply interrupted while it streams is dropped** like a mid-stream error: the child's turn is saved, the Primer's is not. One interrupted after the stream ended (during the summary refresh or the save) keeps the reply; its analysis rows come at the close or the next turn since #480 (#479).
 - **#475: a single Ctrl+C that closes cleanly exits 0.** Scripts cannot tell it from a quit word.
 - **#475: the stdin reader thread reads one line ahead.** It is detached and dies with the process.
 - **#475: nobody has pressed Ctrl+C in `--speech` with a microphone.**
@@ -380,6 +386,14 @@ Commands are in the resume block.
 
 ## Patterns to reuse, not reinvent
 
+- **A flag for work a dropped future still owes (new, #480):** set the flag in the same synchronous stretch as the state change (no `.await` between them), clear it inside the one function that does the follow-up work (`spawn_analysis_tasks`), and finish owed work at an entry point every later path already goes through (`await_pending_background`: next turn, resume, close). Test it with a backend that hangs once at the `.await` in question and `tokio::time::timeout(…)` around the turn to drop it; assert on a real store, so the order of the saves is checked too.
+- **Re-check "blocked upstream" items at the start of each session (new, #481):** `gh api "search/code?q=<symbol>+repo:<org>/<repo>" --jq '.items[].path'` shows whether the blocking symbol is still in the code (only changelog hits means it is gone). #445 had been unblocked for two Tauri releases, and #135 (expected to need Tauri 3) was cleared by the same bump.
+- **Copy upstream's released template for a toolchain migration (new, #481):** `gh api "repos/<org>/<repo>/contents/<path>?ref=<release tag>" -H "Accept: application/vnd.github.raw"` reads a file at a tag. Take its versions and flags as they are and diff the rest against the project's copy; the one build failure this session (Java 11 against Kotlin 1.8) was a block the project's file lacked and the template had.
+- **Check what a built APK really contains (new, #481):** `aapt2 dump xmltree --file AndroidManifest.xml <apk> | grep extractNativeLibs`, `unzip -l <apk> | grep lib/arm64-v8a/`, and `unzip -p <apk> classes.dex | strings | grep -c <class path>` for each dex file.
+- **A CI failure on a dependency bump is not always the bump (new, #482):** check whether the failing test's own dependencies changed (`git diff origin/main origin/<branch> -- src/Cargo.lock | grep -E -A1 'name = "(reqwest|hyper|tokio)"'`), re-run the job once (`gh run rerun <run-id> --failed`) to tell a flake from a break, and then fix the flake's cause instead of leaving the re-run as the answer.
+- **Flush a tokio `File` before every return, not only on success (new, #482):** `write_all` returns before the bytes are on disk, and dropping the file does not wait. Take the flush out of the fallible block and combine afterwards: `let r = work.await; let flushed = file.flush().await; drop(file); r.and(flushed)`.
+- **A test server that closes mid-body must wait for the client (new, #482):** have the client's progress callback `notify_one()` a `tokio::sync::Notify` and let the server `notified().await` before it closes. A close that travels with the last bytes can reach the client as an error first.
+- **Keep state-changing git commands out of inspection commands (new):** see the slip under "This session". After any accidental stash during a background build, check from the build's log which inputs it used before trusting its result.
 - **A blocking read that must not hold up a `select!` (new, #475):** read on a detached `std::thread` and forward over a bounded `tokio::sync::mpsc` with `blocking_send`. Not `spawn_blocking`: the runtime waits for blocking tasks at shutdown, and a stdin read never returns. Pass the reader as `impl BufRead + Send + 'static` so a test feeds a `Cursor`, and the interrupt as `impl Future<Output = ()>` so a test passes `ready(())`, `pending()` or a `sleep`.
 - **Once you listen for Ctrl+C, listen everywhere (new, #475):** a tokio SIGINT listener replaces the default kill for the rest of the process. Every later wait that should end on Ctrl+C (the close too) needs its own `select!` arm.
 - **Add a sibling entry point instead of a parameter (new, #475):** `run_loop_borrowed_until` takes the new argument and `run_loop_borrowed` delegates with a never-firing receiver, so the 12 test call sites are untouched.
@@ -490,7 +504,7 @@ Commands are in the resume block.
 
 ```bash
 cd /Users/hherb/src/primer && git status --short && git checkout main && git pull --ff-only && git log --oneline -8 && gh pr list --state open
-# Open at close: the docs PR only. #473-#477 are merged; issues 469, 470, 472 and 456 are closed.
+# Open at close: #480, #481 (stacked on #480), #482 (independent) and the docs PR. Merge #480, then #481.
 S=/private/tmp/primer-scratch; mkdir -p "$S"   # or the session's scratchpad dir
 
 # === Oversized-file sweep + inline-test detector (re-verify EVERY session) ===
@@ -499,7 +513,16 @@ find crates -name '*.rs' -not -path '*/vendor/*' -not -name 'tests.rs' | xargs w
 for f in $(find crates -name '*.rs' -not -path '*/vendor/*' -not -name 'tests.rs' | xargs wc -l | awk '$1>500 && $2!="total"{print $2}'); do \
   awk '/#\[cfg\(test\)\]/{ln=NR} ln && NR==ln+1 && /^[[:space:]]*mod .*\{/{print FILENAME" inline mod @"NR}' "$f"; done
 
-# === #473-#477 regression checks (the tests exist on main only after those PRs merge, so check that none says "0 passed") ===
+# === #480-#482 regression checks (on main only after those PRs merge) ===
+~/.cargo/bin/cargo test -p primer-pedagogy --lib dropped_turn_tests                                      # #480: 3 tests
+awk '/^name = "(tauri|glib)"$/{n=$3; getline; print n, $3}' Cargo.lock                                   # #481: tauri 2.13.1, one glib 0.22.x
+(cd crates/primer-gui && NDK_HOME=~/Library/Android/sdk/ndk/29.0.14206865 ~/.cargo/bin/cargo-tauri android build --apk --debug --target aarch64 -- --no-default-features 2>&1 | tail -3)   # #481: "Finished 1 APK"
+(cd crates/primer-gui/gen/android && ./gradlew :app:compileArm64DebugKotlin --console=plain | grep BUILD)   # #481: run after the APK build, which regenerates generated/*.kt
+~/Library/Android/sdk/build-tools/36.1.0/aapt2 dump xmltree --file AndroidManifest.xml crates/primer-gui/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk | grep extractNativeLibs   # #481: expect =true
+gh pr checks 481                                                                                         # #481: the Linux jobs build the new gtk / webkit crates
+~/.cargo/bin/cargo test -p primer-gui --features speech --lib voice::download                            # #482: 22 tests
+
+# === #473-#477 regression checks ===
 ~/.cargo/bin/cargo test -p primer-pedagogy --lib keeps_refusing                                          # #473/#474: 2 tests
 ~/.cargo/bin/cargo test -p primer-cli -- ctrl_c the_session_is_closed                                    # #475: 3 tests
 ~/.cargo/bin/cargo test -p primer-speech --features voice-loop --lib borrowed_loop_returns              # #475
@@ -583,9 +606,8 @@ for spec in "-p primer-speech --features voice-loop,silero,whisper,piper,cpal,su
 
 ## Reporting back
 
-- **#473 (#472):** the notice for a session database that cannot be written to now also appears when the conversation contains no topics, for example small talk or the built-in test backend.
-- **#474 (#469):** that notice now also counts the saving of the conversation itself and of the learner model, and says that the conversation is not being kept.
-- **#475 (#470):** pressing Ctrl+C in the command-line program now finishes the conversation properly, in typing and in voice mode. Pressing it a second time while it finishes quits at once. Not yet tried with a microphone.
-- **#476 (#457):** a helper (topic finder or understanding checker) whose server never answers is now stopped after 60 seconds and counted, so the "keeps failing" notice appears instead of a silent slowdown.
-- **#477 (#456):** turning on voice mode in the desktop app now carries on the same conversation, so the Primer remembers what was said by typing. Not yet tried in the running app.
-- **No questions open for the owner.**
+- **#480 (#479):** when a reply is interrupted just after it has finished (Ctrl+C, Stop in voice mode, or Cancel in the desktop app), the Primer now still saves it and still works out the child's engagement, the topics and the understanding for it. That happens at the next message or when the conversation is closed.
+- **#481 (#445, #135):** the Android app's build tools and the Tauri framework are on current versions. The same update removes the security warning about a Linux-only library (glib). The Android app builds; it has not been run on the phone. The desktop app starts, but nobody has looked at its window with the new framework.
+- **#482:** a download of a voice file that fails part-way now always leaves the part that arrived fully saved, so the next try continues from the right place. This also removes a test that failed now and then on the build server.
+- **Merge order:** #480, then #481. #482 and the docs PR can go in at any time.
+- **No questions open for the owner.** One request: install the new APK on the RedMagic before relying on it.
