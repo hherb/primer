@@ -2,7 +2,8 @@
 # Pinned to a recent stable so the rust-analyzer shipped with editors stays
 # compatible; the component below makes rustup supply a matching one.
 # Floor history: Tauri 2.11's transitive deps (darling 0.23, plist 1.9,
-# serde_with 3.20, time 0.3.47) need 1.88+.
+# serde_with 3.20, time 0.3.47) needed 1.88+; Tauri 2.13 (wry 0.58, tao 0.38)
+# needs 1.92+.
 channel = "1.100"
 components = ["rustfmt", "clippy", "rust-analyzer"]
 profile = "minimal"

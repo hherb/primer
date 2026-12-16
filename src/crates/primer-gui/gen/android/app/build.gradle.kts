@@ -86,6 +86,12 @@ android {
             }
         }
     }
+    // AGP 9 defaults Java to 11; the Kotlin target below is 1.8, and the
+    // Kotlin plugin rejects a mismatch (issue #445). As in Tauri's template.
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
+    }
     buildFeatures {
         buildConfig = true
     }
