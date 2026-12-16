@@ -73,6 +73,9 @@ impl DialogueManager {
     /// comprehension_timeout)` — at default settings, `max(3, 5 + 5)` = 10s
     /// instead of `3 + 5 + 5 = 13s` on a worst-case full-timeout exchange.
     pub(super) async fn await_pending_background(&mut self) {
+        // A turn dropped after its reply was recorded has not saved it or
+        // spawned its tasks yet (issue #479); do that before the wait.
+        self.finish_dropped_turn().await;
         let post_response_timeout =
             self.extractor_settings.blocking_timeout + self.comprehension_settings.blocking_timeout;
         let classify_timeout = self.classifier_settings.blocking_timeout;

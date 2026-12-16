@@ -265,14 +265,21 @@ where
                 .map_err(|e| DownloadError::Io(format!("write: {e}")))?;
             on_progress(bytes_done, bytes_total);
         }
-        file.flush()
-            .await
-            .map_err(|e| DownloadError::Io(format!("flush: {e}")))?;
         Ok(())
     }
     .await;
 
+    // Flush on every exit, not only on success. tokio's `File` finishes a
+    // write in the background, so without this a caller that reads or
+    // resumes the partial straight after an error can see fewer bytes than
+    // were written, and resume from the wrong offset. A stream error wins
+    // over a flush error: it is the cause.
+    let flushed = file
+        .flush()
+        .await
+        .map_err(|e| DownloadError::Io(format!("flush: {e}")));
     drop(file);
+    let stream_result = stream_result.and(flushed);
 
     match stream_result {
         Ok(()) => {
