@@ -448,7 +448,12 @@ async fn stream_to_path_preserves_partial_on_midstream_network_error() {
     let dest = dir.path().join("model.bin");
     let partial = partial_path_for(&dest);
 
-    // Server announces 1000 bytes but writes only 50 then closes.
+    // Server announces 1000 bytes but writes only 50 then closes. It closes
+    // only once the client has reported those bytes: a close that reaches
+    // the client together with them can make it see the error first, and
+    // the partial would then be empty (seen on Linux CI).
+    let received = Arc::new(tokio::sync::Notify::new());
+    let client_has_the_bytes = Arc::clone(&received);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -469,6 +474,7 @@ async fn stream_to_path_preserves_partial_on_midstream_network_error() {
         let headers = "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nContent-Type: application/octet-stream\r\n\r\n";
         let _ = sock.write_all(headers.as_bytes()).await;
         let _ = sock.write_all(&[b'M'; 50]).await;
+        client_has_the_bytes.notified().await;
         // Drop the socket abruptly mid-body.
         let _ = sock.shutdown().await;
         drop(sock);
@@ -476,9 +482,13 @@ async fn stream_to_path_preserves_partial_on_midstream_network_error() {
 
     let client = reqwest::Client::new();
     let url = format!("http://{addr}/asset.bin");
-    let err = stream_to_path(&client, &url, &dest, None, |_, _| {})
-        .await
-        .expect_err("truncated body must surface as an error");
+    let err = stream_to_path(&client, &url, &dest, None, |done, _| {
+        if done >= 50 {
+            received.notify_one();
+        }
+    })
+    .await
+    .expect_err("truncated body must surface as an error");
     assert!(
         matches!(err, DownloadError::Network(_)),
         "midstream socket close must classify as Network, got {err:?}",
