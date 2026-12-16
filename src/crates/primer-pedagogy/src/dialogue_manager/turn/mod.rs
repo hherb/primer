@@ -21,6 +21,11 @@
 //! - Step 6b: `spawn_post_response_task` (`spawn_tasks.rs`) — spawn the
 //!   chained extractor → comprehension task.
 //!
+//! A caller may drop the turn's future at any `.await`. Dropped after
+//! step 4 recorded the reply, steps 5 and 6 are still owed
+//! (`analysis_owed`); `finish_dropped_turn` runs them at the next drain
+//! of the background tasks (issue #479).
+//!
 //! Spawn order in step 6 is load-bearing on serialised backends (e.g.
 //! single-instance Ollama with `OLLAMA_NUM_PARALLEL=1`): the classifier
 //! gets admitted to the model queue first so it has a chance to
@@ -109,6 +114,10 @@ impl DialogueManager {
                 self.last_break_suggested_at = Some(now);
             }
             self.record_primer_turn(accumulated, intent);
+            // From here the reply is in the session. A caller that drops
+            // this future at a later `.await` leaves the flag set, and the
+            // next drain finishes the turn (issue #479).
+            self.analysis_owed = true;
             self.update_learner_model(child_input, &intent);
             self.refresh_summary_if_due().await;
         } else {
@@ -132,10 +141,30 @@ impl DialogueManager {
         //    blocking_timeout. See
         //    docs/TODO/OPTIMIZING_LLM_REQUEST_ORDER.md.
         if result.is_ok() {
-            self.spawn_classification_task();
-            self.spawn_post_response_task();
+            self.spawn_analysis_tasks();
         }
 
         result
+    }
+
+    /// Steps 5 and 6 for a reply whose turn was dropped after step 4
+    /// recorded it (issue #479): a Ctrl+C, a voice-mode Stop or the GUI's
+    /// cancel drops the future during the summary call or the save. Does
+    /// nothing when the last turn ran to its end. Called at the top of
+    /// `await_pending_background`, so the next turn, a resume and the
+    /// close all finish the dropped turn before they wait for its tasks.
+    ///
+    /// The save comes first because the tasks' own saves need the turn
+    /// rows on disk. Dropped during that save, the flag stays set and the
+    /// next drain tries again.
+    // shortcut: the tasks start only at the next drain, so a turn that
+    // follows a dropped one can wait the full blocking timeouts before its
+    // reply; spawn them from a drop guard if that delay is ever noticed.
+    pub(in crate::dialogue_manager) async fn finish_dropped_turn(&mut self) {
+        if !self.analysis_owed {
+            return;
+        }
+        self.persist_turn().await;
+        self.spawn_analysis_tasks();
     }
 }

@@ -146,6 +146,11 @@ pub struct DialogueManager {
     /// Handle to the in-flight classifier task spawned after the previous
     /// turn. `None` when no task is running.
     classify_task: Option<JoinHandle<Option<EngagementAssessment>>>,
+    /// Set while the last recorded reply still owes its save and its
+    /// analysis tasks (issue #479). A turn dropped after its reply was
+    /// recorded (during the summary call or the save) leaves it set, and
+    /// the next drain of the background tasks finishes that work.
+    analysis_owed: bool,
     /// Concept extractor — called after each Primer response to extract
     /// concepts from the just-completed exchange. Arc for the same
     /// spawn-capture reason as `classifier`.
@@ -289,6 +294,7 @@ impl DialogueManager {
 #[cfg(test)]
 mod tests {
     mod background_tests;
+    mod dropped_turn_tests;
     mod lifecycle_tests;
     mod turn_tests;
 }
