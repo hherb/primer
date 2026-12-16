@@ -22,6 +22,16 @@ fn record_save(streak: &FailureStreak, what: &str, saved: primer_core::error::Re
 }
 
 impl DialogueManager {
+    /// Step 6. Spawn both analysis tasks for the just-recorded exchange,
+    /// the classifier first (see the module docs in `turn/mod.rs` for why
+    /// the order matters), and mark the exchange's analysis as no longer
+    /// owed.
+    pub(super) fn spawn_analysis_tasks(&mut self) {
+        self.analysis_owed = false;
+        self.spawn_classification_task();
+        self.spawn_post_response_task();
+    }
+
     /// Step 6a. Spawn the engagement classifier on the just-completed
     /// child turn. The spawned task self-persists to
     /// `turn_classifications`; its `Option<EngagementAssessment>`
@@ -33,7 +43,7 @@ impl DialogueManager {
     /// `'static`); cloning the small `Vec<Turn>` and
     /// `Vec<EngagementAssessment>` is cheap relative to the LLM call
     /// the spawned task is about to make.
-    pub(super) fn spawn_classification_task(&mut self) {
+    fn spawn_classification_task(&mut self) {
         let Some(child_idx) = self
             .session
             .turns
@@ -120,7 +130,7 @@ impl DialogueManager {
     /// Skipped if the trailing two turns aren't the expected
     /// (Child, Primer) pair — defensive guard against the orchestrator
     /// ever invoking this when a turn pair didn't actually complete.
-    pub(super) fn spawn_post_response_task(&mut self) {
+    fn spawn_post_response_task(&mut self) {
         let total_turns = self.session.turns.len();
         if total_turns < 2
             || self.session.turns[total_turns - 1].speaker != Speaker::Primer

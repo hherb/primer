@@ -62,6 +62,7 @@ impl DialogueManager {
             learner_save_streak: Default::default(),
             analysis_save_streak: Arc::default(),
             classify_task: None,
+            analysis_owed: false,
             extractor: subsystems.extractor,
             extractor_settings: subsystems.extractor_settings,
             post_response_task: None,
