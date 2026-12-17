@@ -101,7 +101,7 @@ Step 1.2.0 (device validation) ✅ **PASSED on hardware** (RedMagic 11 Pro, 2026
 ### 2.1 — Speech-to-text
 
 - [x] `WhisperStt` streaming STT + Silero VAD (vendored): one decode of the whole utterance when the child stops speaking.
-- [ ] Graceful ambient-noise handling. Partly done: STT hallucinations on silence (`[BLANK_AUDIO]`, "Thank you.", subtitle credits, including repeated and prefixed forms) are dropped before they become a turn (#326, #419). Still open: sentences Whisper invents on noise, which no list can cover (#486: temperature fallback or a `no_speech_prob` gate), and tail-silence padding.
+- [ ] Graceful ambient-noise handling. Partly done: STT hallucinations on silence (`[BLANK_AUDIO]`, "Thank you.", subtitle credits, including repeated and prefixed forms) are dropped before they become a turn (#326, #419). Sentences Whisper invented on noise, which no list can cover, are dropped too: whisper.cpp's temperature retry is off and a decode below its own log-probability threshold returns nothing (#486). Still open: checking that floor against recordings of real children, and tail-silence padding.
 
 ### 2.2 — Text-to-speech
 

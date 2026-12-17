@@ -21,6 +21,7 @@ compile_error!(
      pick one via --features"
 );
 
+pub mod decode_confidence;
 pub mod locale_defaults;
 pub mod phrase_split;
 pub mod stub;

@@ -124,6 +124,23 @@ pub const PERCENT_DIVISOR: u64 = 100;
 /// Whisper annotation is about 20 characters.
 pub const NOISE_ANNOTATION_MAX_CHARS: usize = 40;
 
+/// Step by which whisper.cpp raises the sampling temperature when a
+/// decode fails its own quality checks. 0 turns the retry off (issue
+/// #486): the retries sample at random, and on silence or noise they
+/// returned a different, confident-looking invented sentence each time.
+/// whisper.cpp's default is 0.2.
+pub const WHISPER_TEMPERATURE_INC: f32 = 0.0;
+
+/// Lowest mean token log-probability a Whisper decode may have and still
+/// count as speech (issue #486). It is whisper.cpp's own `logprob_thold`
+/// default, the score below which it would have retried. Measured with
+/// `ggml-small.bin` / `ggml-small.en.bin` and the retry off: sentences
+/// invented on silence and white noise scored -2.35 and -2.41; speech
+/// (clean, at 2 % volume, under white noise) scored -0.11 to -0.61; the
+/// known silence phrases, which the voice loop's phrase list drops,
+/// scored -0.61 to -0.96.
+pub const WHISPER_MIN_MEAN_TOKEN_LOGPROB: f32 = -1.0;
+
 /// Tunable thresholds for the macos-native-26 derived-VAD state machine.
 /// See `crates/primer-speech/src/macos26/vad.rs` and the design doc at
 /// `docs/superpowers/specs/2026-05-20-macos-native-26-design.md`.
