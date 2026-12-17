@@ -21,7 +21,7 @@ use super::quit_detect::normalise_for_match;
 /// one. Matched by equality, so "thank you for the story" is kept.
 ///
 /// Shortcut: a child who says only one of these ("thank you", "you",
-/// "danke") is dropped too. Upgrade to Whisper's per-segment
+/// "danke", "das war's") is dropped too. Upgrade to Whisper's per-segment
 /// `no_speech_prob` if that proves annoying in practice.
 fn silence_phrases_for(locale: &Locale) -> &'static [&'static str] {
     match locale.pack_id() {
@@ -32,6 +32,8 @@ fn silence_phrases_for(locale: &Locale) -> &'static [&'static str] {
             "dankeschön",
             "vielen dank fürs zuschauen",
             "tschüss und bis zum nächsten mal",
+            "das war's",
+            "swr 2020",
         ],
         _ => &[
             "thank you",
@@ -225,7 +227,14 @@ mod tests {
 
     #[test]
     fn german_silence_phrases_are_per_locale() {
-        for s in ["Vielen Dank.", "Dankeschön!", "Vielen Dank fürs Zuschauen."] {
+        for s in [
+            "Vielen Dank.",
+            "Dankeschön!",
+            "Vielen Dank fürs Zuschauen.",
+            // ggml-small.bin on silence, white noise, breath and mains hum.
+            " Das war's.",
+            " SWR 2020",
+        ] {
             assert!(
                 is_noise_transcript(s, &Locale::German),
                 "{s:?} should be noise"
@@ -234,6 +243,10 @@ mod tests {
         assert!(!noise_en("Vielen Dank."));
         assert!(!is_noise_transcript(
             "Danke, warum ist der Himmel blau?",
+            &Locale::German
+        ));
+        assert!(!is_noise_transcript(
+            "Das war's mit dem Regen, oder?",
             &Locale::German
         ));
     }
