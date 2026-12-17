@@ -1,24 +1,24 @@
-//! Real-audio multi-utterance smoke test for `WhisperStream` cache reuse
-//! (closes #166; follow-up to PR #164).
+//! Real-audio smoke tests for the streaming side of
+//! [`primer_speech::WhisperStt`]: state reuse across utterances (closes
+//! #166; follow-up to PR #164) and utterances longer than a few seconds.
 //!
 //! # What this guards
 //!
-//! [`primer_speech::WhisperStt`] reuses a single `whisper_cpp_plus::WhisperStream`
-//! across utterances via a single-slot cache: a finalised session returns
-//! its stream and the next `open_session` calls `WhisperStream::reset()`
-//! instead of paying the ≈500 ms cold-start. `reset()` only clears the
-//! input-side per-utterance state (`audio_buf`, `pcmf32_old`,
-//! `prompt_tokens`, `n_iter`, `total_samples_processed`); the underlying
-//! `WhisperState` (KV cache + GPU compute buffers) is preserved — that is
-//! the whole point of the optimisation.
+//! `WhisperStt` reuses a single `whisper_cpp_plus::WhisperState` across
+//! utterances via a single-slot cache: a finalised session returns its
+//! state and the next `open_session` takes it instead of paying the
+//! ≈500 ms cold-start.
 //!
 //! The PR #164 unit tests cover the cache *mechanism* (`take`/`put`
-//! invariants on `StreamCache<i32>`) but cannot catch the upstream *reuse
+//! invariants on `StateCache<i32>`) but cannot catch the upstream *reuse
 //! semantics*: if the preserved `WhisperState` retains decoder logits or
 //! attention state from utterance N, that state could bias utterance N+1.
 //! The regression would be subtle — prior-turn words bleeding into the
 //! next transcript — not a crash. That is exactly the bug class the
 //! mechanism tests are blind to.
+//!
+//! `finalize_returns_the_start_of_a_long_utterance` guards the other half:
+//! `finalize` must return everything the child said, not only the end.
 //!
 //! # How the smoke proves independence
 //!
@@ -27,9 +27,9 @@
 //! identical greedy params —
 //!
 //!   1. *cold*, in a fresh `WhisperStt` whose cache is empty, so the
-//!      `WhisperStream` is freshly constructed; and
+//!      `WhisperState` is freshly constructed; and
 //!   2. *reused*, in a single `WhisperStt` where utterance A first
-//!      constructs + caches the stream and B then reuses it via `reset()`.
+//!      constructs + caches the state and B then reuses it.
 //!
 //! Greedy (`best_of = 1`) decoding is deterministic for a fixed model +
 //! params + audio, so the two transcripts must match **unless** reuse let
@@ -306,29 +306,20 @@ mod reuse_smoke {
     use std::path::Path;
 
     /// Samples per `push_audio` call. 1600 samples = 100 ms at 16 kHz —
-    /// representative of the VAD-frame-sized slices the voice loop feeds,
-    /// so the smoke exercises the incremental-`process_step` path rather
-    /// than a single whole-utterance push. `WhisperStream` buffers
-    /// internally, so any positive value is correctness-equivalent; this
-    /// one just keeps the streaming cadence realistic.
+    /// representative of the VAD-frame-sized slices the voice loop feeds.
+    /// The session only buffers, so any positive value is equivalent.
     const PUSH_CHUNK_SAMPLES: usize = 1_600;
 
-    /// Drive one full utterance through a fresh session: `open_session`
-    /// (which either constructs or `reset()`-reuses the cached stream),
-    /// incremental `push_audio`, then `finalize` (which returns the stream
-    /// to the cache on success). Returns the concatenated segment text.
+    /// Drive one full utterance through a session the way the voice loops
+    /// do: incremental `push_audio` (whose result they discard), then
+    /// `finalize`, which returns the transcript and caches the state.
     fn transcribe_one(stt: &WhisperStt, samples: &[f32]) -> String {
         let mut session = stt.open_session().expect("open transcription session");
-        let mut text = String::new();
         for chunk in chunk_samples(samples, PUSH_CHUNK_SAMPLES) {
-            for seg in session.push_audio(chunk).expect("push_audio") {
-                text.push_str(&seg.text);
-            }
+            session.push_audio(chunk).expect("push_audio");
         }
-        for seg in session.finalize().expect("finalize") {
-            text.push_str(&seg.text);
-        }
-        text
+        let segments = session.finalize().expect("finalize");
+        segments.iter().map(|s| s.text.as_str()).collect()
     }
 
     /// Read a required env var as a path, or print a skip note and return
@@ -338,7 +329,7 @@ mod reuse_smoke {
         match std::env::var_os(var) {
             Some(v) => Some(std::path::PathBuf::from(v)),
             None => {
-                eprintln!("skip: set {var} to run the WhisperStream reuse smoke");
+                eprintln!("skip: set {var} to run the Whisper real-audio smoke");
                 None
             }
         }
@@ -360,17 +351,17 @@ mod reuse_smoke {
 
         // Reference: utterance B transcribed COLD in its own backend
         // instance. A separate `WhisperStt` has its own empty cache, so the
-        // `WhisperStream` is freshly constructed — never reused.
+        // `WhisperState` is freshly constructed — never reused.
         let ref_b = {
             let stt = WhisperStt::new(&model).expect("load model (cold reference)");
             transcribe_one(&stt, &samples_b)
         };
 
         // Reuse path: ONE backend instance. Utterance A constructs + caches
-        // the stream; utterance B then reuses it via `reset()`.
+        // the state; utterance B then reuses it.
         let stt = WhisperStt::new(&model).expect("load model (reuse path)");
-        let reuse_a = transcribe_one(&stt, &samples_a); // caches the stream
-        let reuse_b = transcribe_one(&stt, &samples_b); // reuses cached stream
+        let reuse_a = transcribe_one(&stt, &samples_a); // caches the state
+        let reuse_b = transcribe_one(&stt, &samples_b); // reuses cached state
 
         assert!(
             !reuse_a.trim().is_empty(),
@@ -384,10 +375,43 @@ mod reuse_smoke {
         assert_eq!(
             normalize_transcript(&reuse_b),
             normalize_transcript(&ref_b),
-            "utterance B's transcript changed when the WhisperStream was reused \
-             after utterance A. The preserved WhisperState bled prior-utterance \
-             decoder/KV state into the fresh utterance — reset() is NOT \
-             correctness-safe for reuse (#166).\n  reused B: {reuse_b:?}\n  cold  B: {ref_b:?}\n  (utterance A was: {reuse_a:?})"
+            "utterance B's transcript changed when the WhisperState was reused \
+             after utterance A: it bled prior-utterance decoder/KV state into \
+             the fresh utterance, so reuse is NOT correctness-safe (#166).\n  reused B: {reuse_b:?}\n  cold  B: {ref_b:?}\n  (utterance A was: {reuse_a:?})"
+        );
+    }
+    /// Long enough that the old 3 s / 10 s sliding window had thrown the
+    /// start of the utterance away before `finalize` ran.
+    const LONG_UTTERANCE_SAMPLES: usize = 10 * super::WHISPER_SAMPLE_RATE as usize;
+
+    /// The voice loops discard what `push_audio` returns and take the
+    /// child's words from `finalize` alone, so `finalize` must hold the
+    /// whole utterance, however long the child spoke without a pause.
+    #[test]
+    #[ignore = "needs PRIMER_WHISPER_MODEL + two 16 kHz mono WAV recordings (PRIMER_WHISPER_AUDIO_A/_B)"]
+    fn finalize_returns_the_start_of_a_long_utterance() {
+        let (Some(model), Some(audio_a), Some(audio_b)) = (
+            fixture("PRIMER_WHISPER_MODEL"),
+            fixture("PRIMER_WHISPER_AUDIO_A"),
+            fixture("PRIMER_WHISPER_AUDIO_B"),
+        ) else {
+            return;
+        };
+        let samples_a = load_wav_mono_16k(Path::new(&audio_a)).expect("load utterance A");
+        let samples_b = load_wav_mono_16k(Path::new(&audio_b)).expect("load utterance B");
+        let mut long = samples_a.clone();
+        while long.len() < LONG_UTTERANCE_SAMPLES {
+            long.extend_from_slice(&samples_b);
+        }
+
+        let stt = WhisperStt::new(&model).expect("load model");
+        let start = normalize_transcript(&transcribe_one(&stt, &samples_a));
+        assert!(!start.is_empty(), "utterance A produced no transcript");
+
+        let text = transcribe_one(&stt, &long);
+        assert!(
+            normalize_transcript(&text).starts_with(&start),
+            "finalize lost the start of the utterance: expected it to begin with {start:?}, got {text:?}"
         );
     }
 }

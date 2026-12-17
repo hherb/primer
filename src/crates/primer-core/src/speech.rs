@@ -148,17 +148,20 @@ pub struct TranscriptSegment {
 ///
 /// Created by [`StreamingSpeechToText::open_session`]. Push f32 mono samples
 /// at the parent backend's [`StreamingSpeechToText::sample_rate`] via
-/// [`Self::push_audio`]; each push may emit zero or more segments as soon
-/// as the underlying model has enough context. Call [`Self::finalize`] once
-/// the utterance is complete (typically on `VadEvent::SpeechEnd`) to drain
-/// the trailing buffer.
+/// [`Self::push_audio`], then call [`Self::finalize`] once the utterance is
+/// complete (typically on `VadEvent::SpeechEnd`).
+///
+/// **`finalize` returns the whole utterance**, not just what came after the
+/// last push. The voice loops use nothing else; segments from `push_audio`
+/// are interim results that a later one may repeat or revise.
 ///
 /// Sessions are `Send` but not `Sync`: each utterance owns its own session.
 pub trait TranscriptionSession: Send {
-    /// Push samples; receive any segments that became available as a result.
+    /// Push samples; receive any interim segments that became available.
     fn push_audio(&mut self, samples: &[f32]) -> Result<Vec<TranscriptSegment>>;
 
-    /// Drain remaining buffered audio and finalize. Consumes the session.
+    /// End the utterance and return its complete transcript: the segments'
+    /// texts, concatenated in order, are everything that was said.
     fn finalize(self: Box<Self>) -> Result<Vec<TranscriptSegment>>;
 }
 
