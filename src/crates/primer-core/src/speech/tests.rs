@@ -82,11 +82,13 @@ const MS_PER_SECOND: u64 = 1_000;
 
 /// Mock streaming STT that emits one segment per push call from a
 /// canned script. Each push advances elapsed time by the duration
-/// of the supplied audio at [`TEST_SAMPLE_RATE`].
+/// of the supplied audio at [`TEST_SAMPLE_RATE`]. `finalize` returns the
+/// whole script again, as the trait requires.
 struct CannedStreamStt;
 
 struct CannedSession {
     scripted: std::vec::IntoIter<&'static str>,
+    heard: Vec<TranscriptSegment>,
     elapsed_ms: u64,
 }
 
@@ -96,16 +98,20 @@ impl TranscriptionSession for CannedSession {
         let start_ms = self.elapsed_ms;
         self.elapsed_ms += chunk_ms;
         match self.scripted.next() {
-            Some(text) => Ok(vec![TranscriptSegment {
-                text: text.to_string(),
-                start_ms,
-                end_ms: self.elapsed_ms,
-            }]),
+            Some(text) => {
+                let segment = TranscriptSegment {
+                    text: text.to_string(),
+                    start_ms,
+                    end_ms: self.elapsed_ms,
+                };
+                self.heard.push(segment.clone());
+                Ok(vec![segment])
+            }
             None => Ok(vec![]),
         }
     }
     fn finalize(self: Box<Self>) -> Result<Vec<TranscriptSegment>> {
-        Ok(vec![])
+        Ok(self.heard)
     }
 }
 
@@ -122,6 +128,7 @@ impl StreamingSpeechToText for CannedStreamStt {
     fn open_session(&self) -> Result<Box<dyn TranscriptionSession>> {
         Ok(Box::new(CannedSession {
             scripted: vec!["hello", " world"].into_iter(),
+            heard: Vec::new(),
             elapsed_ms: 0,
         }))
     }
@@ -184,8 +191,13 @@ fn streaming_stt_session_yields_segments_and_finalizes() {
     assert_eq!(s0[0].end_ms, MS_PER_SECOND);
     assert_eq!(s1[0].text, " world");
     assert!(s2.is_empty());
-    let trailing = session.finalize().unwrap();
-    assert!(trailing.is_empty());
+    let whole: String = session
+        .finalize()
+        .unwrap()
+        .iter()
+        .map(|s| s.text.as_str())
+        .collect();
+    assert_eq!(whole, "hello world");
 }
 
 /// Canary that the `Named` super-trait is the single source of `name()`

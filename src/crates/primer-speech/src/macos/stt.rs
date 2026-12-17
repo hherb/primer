@@ -27,6 +27,10 @@
 //!    and drains the partial-transcript channel.
 //! 3. `finalize` calls `endAudio`, then uses `recv_timeout` (not a spin loop)
 //!    to wait for the final segment, exiting early when `is_final_seen` is set.
+//!
+//! Every result, partial or final, carries the transcript of the whole
+//! utterance so far, so the session keeps only the newest one and
+//! `finalize` returns that. Joining them would repeat the child's words.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -338,6 +342,7 @@ impl StreamingSpeechToText for MacosSpeechToText {
             request,
             _task: task,
             seg_rx,
+            latest: None,
             is_final_seen,
             format,
         }))
@@ -362,6 +367,8 @@ struct MacosSttSession {
     _task: Retained<objc2_speech::SFSpeechRecognitionTask>,
     /// Partial/final transcript segments delivered by the result handler.
     seg_rx: mpsc::Receiver<TranscriptSegment>,
+    /// The newest result received: the whole utterance so far.
+    latest: Option<TranscriptSegment>,
     /// Set to `true` (Release) by the result handler when `isFinal()` fires.
     /// `finalize` reads this (Acquire) after each `recv_timeout` to exit
     /// early — no busy-wait, no arbitrary 300 ms ceiling for slow devices.
@@ -446,14 +453,11 @@ impl TranscriptionSession for MacosSttSession {
         unsafe { self.request.appendAudioPCMBuffer(&pcm) };
 
         // ── 3. Drain the segment channel ─────────────────────────────────
-        let mut segments = Vec::new();
-        while let Ok(seg) = self.seg_rx.try_recv() {
-            segments.push(seg);
-        }
-        Ok(segments)
+        keep_newest(&self.seg_rx, &mut self.latest);
+        Ok(vec![])
     }
 
-    fn finalize(self: Box<Self>) -> Result<Vec<TranscriptSegment>> {
+    fn finalize(mut self: Box<Self>) -> Result<Vec<TranscriptSegment>> {
         // Signal end-of-audio to the recognizer — it will deliver the final
         // result to the handler block, then mark the task as finished.
         // SAFETY: `endAudio` is safe to call at any point after the request
@@ -463,24 +467,14 @@ impl TranscriptionSession for MacosSttSession {
             unsafe { self.request.endAudio() };
         }
 
-        let mut out = Vec::new();
         let deadline = Instant::now() + FINALIZE_POLL_TIMEOUT;
 
         loop {
-            // Drain any segments that have already arrived.
-            while let Ok(seg) = self.seg_rx.try_recv() {
-                out.push(seg);
-            }
-
-            // Exit early as soon as the handler has flagged is_final — the
-            // final segment is already in `out` (we set the flag after the
-            // send, so the segment landed before the flag was visible here).
-            if self.is_final_seen.load(Ordering::Acquire) {
-                // One more drain to catch anything that arrived between the
-                // last try_recv pass and reading the flag.
-                while let Ok(seg) = self.seg_rx.try_recv() {
-                    out.push(seg);
-                }
+            // The handler sets the flag after it sends the final segment,
+            // so reading the flag before draining cannot miss that segment.
+            let is_final = self.is_final_seen.load(Ordering::Acquire);
+            keep_newest(&self.seg_rx, &mut self.latest);
+            if is_final {
                 break;
             }
 
@@ -493,12 +487,22 @@ impl TranscriptionSession for MacosSttSession {
             // Block until the next segment arrives or the budget expires.
             // This is zero CPU while waiting — no busy-wait spin.
             match self.seg_rx.recv_timeout(remaining) {
-                Ok(seg) => out.push(seg),
+                Ok(seg) => self.latest = Some(seg),
                 Err(mpsc::RecvTimeoutError::Timeout) => break,
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
 
-        Ok(out)
+        Ok(self.latest.into_iter().collect())
     }
 }
+
+/// Drain `rx`, keeping only the newest result in `latest`.
+fn keep_newest(rx: &mpsc::Receiver<TranscriptSegment>, latest: &mut Option<TranscriptSegment>) {
+    if let Some(segment) = rx.try_iter().last() {
+        *latest = Some(segment);
+    }
+}
+
+#[cfg(test)]
+mod tests;

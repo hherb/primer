@@ -46,7 +46,7 @@ Status key: ✅ done · 🟡 in progress · [ ] not started.
 - ✅ Tauri desktop GUI (`primer-gui`): full working app — session picker, streaming chat with mid-stream cancel, settings modal, resume, pedagogy/learner sidebar, voice mode (`--features speech`). Backend + embedder parity with the CLI including `openai-compat` and `qnn` (bundle-dir / QAIRT-lib-dir pickers in Settings; qnn construction needs `--features qnn`). Responsive on phone widths (below 940px the chat goes full-width and the sidebar becomes a slide-in overlay drawer; header condenses to icons).
 - ✅ `CLAUDE.md`, `--verbose` pedagogical-decision tracing, `.env`/`~/.primer_env` auto-loading.
 - 🟡 CI (GitHub Actions): Linux complete (test + fmt + clippy + non-default-feature drift-guards + Android cross-compile + ort-sys cfg guard); macOS partial (clippy drift-guard for Apple-native combos). Missing: full `cargo test` on macOS, `macos-native-26` coverage (no hosted image yet). Branch protection on `main` is the recommended structural fix.
-- [ ] `primer-knowledge` is the only crate still without retrieval test coverage.
+- ✅ `primer-knowledge` retrieval tests: unit tests in the crate, plus the recall benchmarks in `primer-kb-load/tests/` (EN + DE, BM25 + hybrid).
 
 **Phase 0 exit criteria:** a child can run `cargo run --bin primer -- --backend cloud --name Binti --age 8` and have a 15-minute Socratic conversation that asks more than it answers, catches parroting, suggests breaks, and remembers last time. Met. Next milestone: Phase 1 (local llama.cpp).
 
@@ -100,7 +100,7 @@ Step 1.2.0 (device validation) ✅ **PASSED on hardware** (RedMagic 11 Pro, 2026
 
 ### 2.1 — Speech-to-text
 
-- [x] `WhisperStt` streaming STT + Silero VAD (vendored).
+- [x] `WhisperStt` streaming STT + Silero VAD (vendored): one decode of the whole utterance when the child stops speaking.
 - [ ] Graceful ambient-noise handling. Partly done: STT hallucinations on silence (`[BLANK_AUDIO]`, "Thank you.", subtitle credits, including repeated and prefixed forms) are dropped before they become a turn (#326, #419). Still open: Whisper's `no_speech_prob` gate and tail-silence padding.
 
 ### 2.2 — Text-to-speech

@@ -167,13 +167,15 @@ ort-sys = { path = "vendor/ort-sys" }
 
 > **Gotcha:** keep the rest byte-identical to rc.10 — the patch is a single cfg attribute so a future rebase onto a newer rc is a trivial re-apply. It is **rc.10-shaped, not main-shaped**: upstream `main` already made `cache_dir()` unconditional, so do not "modernise" the patch while the workspace remains pinned to rc.10. Both the `embedding` (fastembed) and `speech` (silero/whisper/piper) feature stacks pin `ort = "=2.0.0-rc.10"`, which is why this patch is load-bearing for both — drop it only once the workspace can move off the rc.10 pin entirely.
 
-## Whisper STT details: language and the stream cache
+## Whisper STT details: language, decoding and the state cache
 
-Two non-obvious facts about the Whisper backend bite if missed.
+Three non-obvious facts about the Whisper backend bite if missed.
 
 **Whisper's transcription language must be set explicitly from the learner's locale.** `WhisperStt::new(path)` defaults `language` to `"en"`. Without `.with_language(locale.pack_id())` in `voice_loop::backends::build_local_backends`, the multilingual `ggml-small.bin` model (used for `de`) is forced into English transcription mode, German audio comes out as approximate English, and the LLM then responds in English on a German-locale session. `Locale::pack_id()` returns ISO-639-1 — exactly the form Whisper accepts. This is pinned by `whisper::tests::pack_id_is_iso_639_1_for_whisper`.
 
-**`WhisperStt` reuses a single `WhisperStream` across utterances via a single-slot `StreamCache`** (issue #133). The first `open_session` constructs a fresh stream (≈500 ms wallclock for KV-cache + GPU compute-buffer allocation on Apple Silicon); every subsequent `open_session` `take()`s the cached stream and calls `WhisperStream::reset()` (which clears the audio buffers and per-utterance state while leaving the KV cache intact — that's the load-bearing point). The re-cache policy is **happy-path-only**: a stream is re-cached on a successful flush, but discarded (with a `tracing::warn!`) on flush error or on `Drop` without a prior `finalize`, because a flush-failed stream may carry decoder state we cannot characterise — paying one cold-start tax is safer than silently biasing the next utterance. The cache is single-slot by design (one VAD-driven session at a time per backend); mutex poisoning is non-fatal (logged, falls back to a fresh construction).
+**The whole utterance is decoded once, in `finalize`.** `push_audio` only buffers. The audio thread discards what `push_audio` returns, so `TranscriptionSession::finalize` must return everything the child said. `whisper_cpp_plus::WhisperStream` does not: it decodes a sliding window every 3 s and cuts its overlap to 200 ms after every second one, so a child who spoke for more than 6 s without a pause lost the beginning. One decode is also cheaper, because the encoder does the same work for any window up to 30 s.
+
+**`WhisperStt` reuses a single `WhisperState` across utterances via a single-slot `StateCache`** (issue #133). The first `open_session` constructs a fresh state (≈500 ms wallclock for KV-cache + GPU compute-buffer allocation on Apple Silicon); every later one takes the cached state. The re-cache policy is **happy-path-only**: the state goes back after a successful decode, and is dropped on an error or when a session is dropped without `finalize`, because it may then hold decoder state we cannot characterise — paying one cold start is safer than silently biasing the next utterance. The cache is single-slot by design (one VAD-driven session at a time per backend); mutex poisoning is non-fatal (logged, falls back to a fresh construction).
 
 ## The voice-loop state machine
 
@@ -184,7 +186,7 @@ At runtime it cycles through four logical states:
 ```
 LISTEN  → mic open, VAD watching for SpeechStart
   ↓ (SpeechStart)
-LATENT_THINK + LISTEN  → child speaking; whisper streaming open;
+LATENT_THINK + LISTEN  → child speaking; whisper session buffers the audio;
                          on SpeechEnd, finalize transcript
   ↓ (SpeechEnd)
 THINK   → mic still open (cancel-on-SpeechStart aborts the LLM if

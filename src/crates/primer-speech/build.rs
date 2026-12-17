@@ -42,7 +42,7 @@ fn main() {
 /// transitive libc++, so the link fails with `___gxx_personality_v0`
 /// undefined (the C++ exception personality lives in libc++abi, which
 /// `-lc++` provides). Emitting the directive here makes `--features
-/// whisper` self-contained on macOS — needed by the #166 WhisperStream
+/// whisper` self-contained on macOS — needed by the #166 WhisperState
 /// cache-reuse integration test, which compiles whisper alone. Redundant
 /// when libc++ is already linked (linking the same dylib twice is a
 /// no-op), so it is safe under the combined feature sets too.
