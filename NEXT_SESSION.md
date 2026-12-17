@@ -1,56 +1,58 @@
 # Primer — Next Session Brief
 
 **Audience:** future Claude Code session continuing work on this repo.
-**Last updated:** 2026-12-17 (UTC): two independent speech PRs are open, #484 (German silence artefacts) and #485 (long utterances lost their beginning).
+**Last updated:** 2026-12-17 (UTC), second session of the day: one PR is open, #488 (Whisper no longer invents sentences on noise, #486).
 
-**Open at close:** #484 (`fix/german-silence-artefacts`), #485 (`fix/whisper-long-utterance`) and the docs PR with this brief (`docs/next-session-2026-12-17`). All three start from `main`, touch different files and **merge in any order**. One new issue: #486.
+**Open at close:** #488 (`fix/486-whisper-noise-sentences`) and the docs PR with this brief (`docs/next-session-2026-12-17b`). They touch different files and **merge in any order**. No new issue.
 
 **Since the last brief:**
-- **#480, #481, #482 and the docs PR #483 are merged.** `main` CI is green and the glib Dependabot alert is closed.
-- **No bug was open at session start.** The work came from checking an open ROADMAP item (Whisper's `no_speech_prob` gate) against the real model.
-- **Finding: the Whisper models are cached on this Mac** (`~/.cache/primer/models/whisper/`), and `say` + `afconvert` make 16 kHz test clips. Whisper and VAD behaviour can be measured here without a microphone or the owner.
-- **Decisions taken without the owner** (each in its PR):
-  - **#484:** "Das war's." as a whole utterance is now treated as noise, like "Danke." already was.
-  - **#485:** Whisper decodes once when the child stops, instead of every 3 s while they speak.
-- **Issue filed:** #486 (Whisper can invent whole sentences on noise).
+- **#484, #485 and the docs PR #487 are merged.** `main` CI is green; no CodeQL or Dependabot alert is open.
+- **#486 was the only host-completable issue open.** The other three (#260, #192, #170) need the owner or a device.
+- **Finding: the remedy #486 proposed is not enough alone.** `temperature_inc(0.0)` makes the output the same on every run, but silence still decodes to an invented sentence. With the retry off that sentence has a low score, so a floor on the score can drop it. With the retry on, invented sentences score like speech.
+- **Decisions taken without the owner** (both in #488):
+  - The floor is -1.0, whisper.cpp's own threshold. It was not tuned further.
+  - Unclear speech that scores below the floor is now dropped (the child has to repeat it) instead of being decoded again at random.
 
 ## What we shipped this session
 
 > SHAs are branch-tip commits as pushed; squash-merge gives new ones on `main`.
 
-### #485 — `fba618a` + `16bf57b` (ROADMAP pointer): a long utterance keeps its beginning
-- **Bug:** with Whisper, a child who spoke for more than 6 s without a pause lost the beginning. `WhisperStream` decodes a sliding window every 3 s and cuts its overlap to 200 ms after every second one; both audio threads discard what `push_audio` returns; `finalize` held only what came after the last cut. A 31 s monologue came back as "side.".
-- **Contract:** `TranscriptionSession::finalize` returns the whole utterance (trait doc in `primer-core/src/speech.rs`).
-- **Whisper fix:** `WhisperSession` buffers in `push_audio` and decodes once in `finalize`. The single-slot cache (#133) now holds a `WhisperState` (`StateCache`, was `StreamCache`).
-- **macOS-native fix:** SFSpeechRecognizer's results are cumulative, and `finalize` returned all pending ones for the caller to join. `keep_newest` (`macos/stt.rs`) now keeps the last one, also when no final result arrives in time.
-- **Tests:** `finalize_returns_the_start_of_a_long_utterance` (`#[ignore]`'d, real model; failed before the fix), two unit tests in `macos/stt/tests.rs`.
-- **Docs:** CLAUDE.md, `docs/devel/07`, ROADMAP.
+### #488 — `75d2a37`: Whisper no longer invents sentences on noise (closes #486)
+- **Bug:** when the VAD took a noise for speech, `ggml-small.bin` (German) sometimes returned a whole invented sentence, a different one on each decode. No phrase list can drop those, so it became a child turn.
+- **Cause, confirmed:** whisper.cpp decodes a failed guess again at higher temperatures, which samples at random. Those retries produced sentences with scores as high as real speech.
+- **Fix, two parts** (`primer-speech/src/whisper.rs`):
+  - The retry is off: `.temperature_inc(WHISPER_TEMPERATURE_INC)` (= 0) in `open_session`.
+  - `decode` returns no segments when the mean token log-probability is below `WHISPER_MIN_MEAN_TOKEN_LOGPROB` (-1.0). The check is the pure `decode_confidence::is_low_confidence` (new file, always compiled, 6 unit tests).
+- **Both consts** are in `primer-core/src/consts/speech.rs`.
+- **Tests:** the unit tests, and the `#[ignore]`'d real-model `noise_yields_no_invented_sentence` in `tests/whisper_stream_reuse.rs` (it failed before the fix with "Whisper invented ' und das ist der erste Teil des Videos.'").
+- **Docs:** CLAUDE.md (the STT-noise bullet), ROADMAP (the ambient-noise item).
 
-### #484 — `067caae`: German silence artefacts
-- `ggml-small.bin` returns "Das war's." and "SWR 2020" for silence, white noise, breath and hum. Both joined the German list in `noise_transcript.rs`, matched only as a whole utterance.
+### Measurements (retry off, mean token log-probability)
+| Audio | Score | Result |
+|---|---|---|
+| Sentences invented on silence (0.8, 3, 8 s) and on 8 s of white noise, German model | -2.35, -2.41 | dropped by the floor |
+| "SWR 2020", "you", "Thank you.", "Thanks for watching!", "♪♪♪" on noise, hum and breath | -0.61 to -0.96 | kept by the floor, dropped by the phrase list |
+| `say` speech, English and German: clean, at 2 % volume, with white noise at 0.05 and 0.15 amplitude | -0.11 to -0.61 | kept |
 
-### Docs PR (this brief)
-- Also closes the one open CodeQL alert (`py/incomplete-url-substring-sanitization`): `test_fetch_lead.py` now compares the whole endpoint URL.
+- The English model returned the same text with the retry on and off, on all 21 clips.
+- The German model returned the same text with the retry on and off on every speech clip that was decoded (9 of 12; the run was stopped early because the machine was busy).
+- Speech under the loudest noise is transcribed wrongly ("Why is this side loose?"), before and after: the floor does not change what Whisper hears.
 
 ### Checks run
-- **#485:**
-  - Old and new decoding compared through the real Silero VAD on 13 `say` clips (0.9 to 31 s, English and German). Clips under 4 s: same text. Longer ones: complete now, cut before.
-  - Wait after the child stops: under 4 s, 0.69–0.79 s before and 0.71–0.85 s after; 10 s, 0.80 and 0.96 s; 31 s, 0.72 and about 2 s.
-  - `cargo test --workspace` (1612 passed), `primer-speech` with the voice features (139 passed), both real-model tests.
-  - Clippy: workspace, `primer-speech` Whisper and macOS-native arms, `primer-gui --features speech`. Rustdoc: workspace and both `primer-speech` arms. fmt.
-- **#484:** `cargo test -p primer-speech --features voice-loop --lib noise_transcript` (10 passed; the new cases failed first), clippy on that arm, fmt.
-- **Docs PR:** `data/ingest` tests (146 passed).
-- **CI:** on #484 and #485 the build, test, clippy and Android jobs all pass; `Analyze (rust)` (CodeQL) was still running on both at close.
-- **Not run:** a microphone, the GUI, any device, `macos-native-26`.
+- `cargo test -p primer-speech --lib decode_confidence` (6 passed; 3 failed first, against a stub).
+- The real-model tests, both models (13 passed; the new one failed first with the fix stashed).
+- `cargo test --workspace` (1618 passed), `primer-speech` with the voice features (165 passed).
+- Clippy: workspace, `primer-speech --features whisper`, `primer-cli --features speech`, `primer-gui --features speech`. Rustdoc: workspace and the `primer-speech` speech arm. fmt.
+- **Not run:** a microphone, the real VAD in front of the new decode, the GUI, any device, `macos-native-26`. Timings: the machine's load average was over 200 from other work, so no latency figure from this session is usable.
 
 ### Per-session sweep
 - **Inline-test detector:** clean.
-- **Oversized production files:** `primer-speech/src/macos/stt.rs` 508 (was 504, #485), `primer-inference/src/cloud.rs` 503. `whisper.rs` is now 387.
+- **Oversized production files:** unchanged: `primer-speech/src/macos/stt.rs` 508, `primer-inference/src/cloud.rs` 503. `whisper.rs` is now 414.
 
 ## What's next (concrete acceptance criteria)
 
-### 0. Merge #484, #485 and the docs PR, in any order
-- **Acceptance:** every check on their heads passes, and the CodeQL alert (#2, `test_fetch_lead.py`) closes after the docs PR reaches `main`.
+### 0. Merge #488 and the docs PR, in any order
+- **Acceptance:** every check on their heads passes, and #486 closes with #488.
 
 ### 1. Sweep + inline-test detector: re-run EVERY session
 Commands are in the resume block.
@@ -67,6 +69,13 @@ Commands are in the resume block.
 - `cargo run -p primer-gui --features speech` → Voice mode → speak for about 10 s without a pause. The transcript bubble should hold the whole sentence, from its first word. Repeat with a German learner.
 - macOS-native build (`--features primer-cli/speech,primer-cli/macos-native`): the transcript must not repeat its own beginning.
 
+### 2b. Check that quiet or unclear speech still gets an answer (owner, #488)
+- `cargo run -p primer-gui --features speech` → Voice mode. Speak normally, then quietly, then from across the room, in English and in German.
+- **Expected:** every sentence gets a transcript bubble. A sentence that gets none was dropped by the new floor (or by the VAD).
+- To see which: `RUST_LOG=primer::speech=debug` logs "whisper: dropped a low-confidence decode" for the floor.
+- If real speech is dropped, raise the tolerance by lowering `WHISPER_MIN_MEAN_TOKEN_LOGPROB` (for example to -1.5; the invented sentences scored -2.35 and -2.41).
+- **Real children's recordings** are the proper test (the second half of #486's acceptance). None exist in the repo.
+
 ### 3. Hear #427 (+ #431, #432) on real hardware (owner)
 - **Desktop:** `cargo run -p primer-gui --features speech` → Voice mode → ask a two-sentence question. The first sentence should start ~1.2 s after you stop, while the bubble is still filling. Press Stop mid-reply: speech stops after the current phrase, and the next question still gets an answer (#423).
 - **Also check:** "bye" ends voice mode with no reply. macOS-native CLI: still faster to first audio.
@@ -76,8 +85,7 @@ Commands are in the resume block.
 - **Android (#260 checklist):** per-phrase speak + session-held `speaking` flag.
 
 ### 4. Host-completable issues (TDD each)
-- **#486: Whisper invents sentences on noise.** Measure `FullParams::temperature_inc(0.0)` in `WhisperStt::open_session`.
-  - **Acceptance:** the synthetic noise clips yield only text that `strip_noise` drops, the `say` clips transcribe as before. Whether it costs accuracy on real children's speech needs real recordings (owner).
+- **None open.** #486 is fixed by #488; the open issues (#260, #192, #170) need the owner or a device.
 - Optional candidates:
   - **#480 follow-up:** a dropped turn's analysis starts only at the next drain, so the turn after it can wait the blocking timeouts (3 s classifier, 10 s extractor + comprehension) before its reply. If that is noticed, spawn the tasks from a drop guard (the `shortcut:` comment on `finish_dropped_turn`).
   - **#475 follow-up:** the `--speech` stop is seen only at the voice loop's `select!` points; on the macOS-native build (current-thread runtime) a Ctrl+C during synchronous TTS synthesis takes effect when that phrase ends. Fine unless someone notices.
@@ -127,9 +135,21 @@ Commands are in the resume block.
 ## Open decisions / risks
 
 ### Owner decisions needed
-- **None blocking.** Say so if "Das war's." alone should count as speech (#484).
+- **None blocking.** Two calls to confirm: the floor of -1.0, and dropping unclear speech instead of decoding it again (#488).
 
-### This session (#484, #485)
+### This session (#488)
+- **Nobody has spoken into a microphone.** The evidence is synthetic speech (`say`) and generated noise through the real models.
+- **No child's voice was tested.** Children's speech is less clear than a synthetic adult voice and may score lower. Item 2b is the check.
+- **Unclear speech below the floor gets no reply.** The voice loop goes back to listening, as after any empty transcript. Before, such speech was decoded again at random, which could also return something the child did not say.
+- **A decode that loops is no longer retried.** Whisper can repeat one phrase many times on long audio; the retry was its remedy. Such a loop scores high and is kept. Not seen in this session's speech clips.
+- **The floor is one mean over the whole utterance.** A long utterance with real speech and an invented tail is kept whole.
+- **The short silence phrases still pass the floor** (-0.61 to -0.96), so the phrase list and its trade-off (a lone "thank you" is dropped) stay.
+- **The one-shot `WhisperStt::transcribe` is unchanged.** It still uses the retry; the voice loops do not call it.
+- **The German speech run is incomplete:** 9 of 12 clips. The three missing are the third sentence at 2 % volume and under added noise.
+- **The noise clips are generated** (silence, white noise, a 50 Hz hum, a low-passed "breath"). Real room noise may decode differently.
+- **Latency was not measured.** With the retry off, a failed decode costs one pass instead of up to six, so noise should be handled faster, not slower.
+
+### From #484 / #485 (merged)
 - **#485: nobody has spoken into a microphone.** The evidence is synthetic speech through the real VAD and models.
 - **#485: the macOS-native repeat was found by reading, not reproduced.** A test binary cannot get the speech-recognition permission.
 - **#485: a very long utterance waits longer for its answer** (about 2 s for 31 s of speech on this Mac; a CPU-only Linux box will be slower). In exchange nothing is decoded while the child speaks.
@@ -386,7 +406,12 @@ Commands are in the resume block.
 
 ## Patterns to reuse, not reinvent
 
-- **Measure speech behaviour without a microphone (new, #485):** `say -v Samantha -o x.aiff "…" && afconvert -f WAVE -d LEI16@16000 -c 1 x.aiff x.wav` (German voice: `Anna`). Pad 0.5 s of silence before and 1 s after, run `SileroVad` over it to get the real start and end, then push the slice into `WhisperStt`. A throw-away file under `crates/primer-speech/examples/` with `--features whisper,silero` is enough; delete it afterwards.
+- **Measure an issue's proposed fix before applying it (new, #488):** #486 proposed one line. A side-by-side probe (same clips, setting on and off, three decodes each through one reused state) showed the line alone left the bug in place, and showed the number that separates the cases.
+- **Whisper's own scores are readable (new, #488):** `WhisperState::full_get_token_data(segment, token)` returns `plog` (log-probability), `p` and `id` per token. Their mean over all tokens is the score whisper.cpp compares with `logprob_thold`.
+- **An example that calls only a `-sys`-backed crate may not link (new, #488):** `___clang_call_terminate` undefined. The C++ runtime comes in through `primer_speech`; add `use primer_speech as _;` to the example.
+- **Check `uptime` before timing anything (new, #488):** decode times ranged from 1.2 to 40 s for the same clip while another job loaded the machine.
+- **A pure helper for a feature-gated backend goes in an always-compiled module (new, #488):** CI runs no `primer-speech` tests under `whisper`, so a test inside `whisper.rs` never runs there. `decode_confidence.rs` follows `time_ms.rs`: `pub mod`, `pub fn`, tests on the default build.
+- **Measure speech behaviour without a microphone (#485):** `say -v Samantha -o x.aiff "…" && afconvert -f WAVE -d LEI16@16000 -c 1 x.aiff x.wav` (German voice: `Anna`). Pad 0.5 s of silence before and 1 s after, run `SileroVad` over it to get the real start and end, then push the slice into `WhisperStt`. A throw-away file under `crates/primer-speech/examples/` with `--features whisper,silero` is enough; delete it afterwards.
 - **A test should use an API the way production does (new, #485):** the reuse test joined `push_audio` and `finalize` output, the voice loops use `finalize` alone, so the test could not see the loss.
 - **Check what a caller does with the `Ok` value (new, #485):** `&& let Err(e) = call()` silently drops it.
 - **A flag for work a dropped future still owes (#480):** set the flag in the same synchronous stretch as the state change (no `.await` between them), clear it inside the one function that does the follow-up work (`spawn_analysis_tasks`), and finish owed work at an entry point every later path already goes through (`await_pending_background`: next turn, resume, close). Test it with a backend that hangs once at the `.await` in question and `tokio::time::timeout(…)` around the turn to drop it; assert on a real store, so the order of the saves is checked too.
@@ -507,7 +532,7 @@ Commands are in the resume block.
 
 ```bash
 cd /Users/hherb/src/primer && git status --short && git checkout main && git pull --ff-only && git log --oneline -8 && gh pr list --state open
-# Open at close: #484, #485 and the docs PR; independent, merge in any order.
+# Open at close: #488 and the docs PR; independent, merge in any order.
 S=/private/tmp/primer-scratch; mkdir -p "$S"   # or the session's scratchpad dir
 
 # === Oversized-file sweep + inline-test detector (re-verify EVERY session) ===
@@ -516,12 +541,17 @@ find crates -name '*.rs' -not -path '*/vendor/*' -not -name 'tests.rs' | xargs w
 for f in $(find crates -name '*.rs' -not -path '*/vendor/*' -not -name 'tests.rs' | xargs wc -l | awk '$1>500 && $2!="total"{print $2}'); do \
   awk '/#\[cfg\(test\)\]/{ln=NR} ln && NR==ln+1 && /^[[:space:]]*mod .*\{/{print FILENAME" inline mod @"NR}' "$f"; done
 
-# === #484 / #485 regression checks (on main only after those PRs merge) ===
+# === #488 (#486) regression checks (on main only after it merges) ===
+~/.cargo/bin/cargo test -p primer-speech --lib decode_confidence                                         # 6 tests
+PRIMER_WHISPER_MODEL_MULTILINGUAL=~/.cache/primer/models/whisper/ggml-small.bin \
+  ~/.cargo/bin/cargo test --release -p primer-speech --features whisper --test whisper_stream_reuse -- --ignored noise_yields   # 1 test
+
+# === #484 / #485 regression checks ===
 ~/.cargo/bin/cargo test -p primer-speech --features voice-loop --lib noise_transcript                    # #484: 10 tests
 ~/.cargo/bin/cargo test -p primer-speech --features macos-native --lib macos::stt                        # #485: 2 tests
 (cd $S && say -v Samantha -o a.aiff "The sky is blue." && say -v Samantha -o b.aiff "My favourite animal is a giraffe because it has a very long neck." && for f in a b; do afconvert -f WAVE -d LEI16@16000 -c 1 $f.aiff $f.wav; done)
 PRIMER_WHISPER_MODEL=~/.cache/primer/models/whisper/ggml-small.en.bin PRIMER_WHISPER_AUDIO_A=$S/a.wav PRIMER_WHISPER_AUDIO_B=$S/b.wav \
-  ~/.cargo/bin/cargo test -p primer-speech --features whisper --test whisper_stream_reuse -- --include-ignored   # #485: 12 tests
+  ~/.cargo/bin/cargo test -p primer-speech --features whisper --test whisper_stream_reuse -- --include-ignored   # #485: 12 tests (13 with PRIMER_WHISPER_MODEL_MULTILINGUAL set)
 
 # === #480-#482 regression checks ===
 ~/.cargo/bin/cargo test -p primer-pedagogy --lib dropped_turn_tests                                      # #480: 3 tests
@@ -615,9 +645,7 @@ for spec in "-p primer-speech --features voice-loop,silero,whisper,piper,cpal,su
 
 ## Reporting back
 
-- **#485:** in voice mode, when a child talked for more than about six seconds without a pause, the Primer only heard the end. Now it hears everything. After a very long speech the answer starts a little later.
-- **#485, Mac's own speech recognition:** it could have repeated the child's words in the transcript; that is fixed too, but nobody has seen it happen.
-- **#484:** on a German session, background noise could turn into the sentence "Das war's." or "SWR 2020". Both are now ignored.
-- **#486 (open):** Whisper can still make up a whole sentence from noise. A one-line remedy needs testing with real children's voices.
+- **#488:** in a German voice session, a noise the Primer took for speech could become a whole made-up sentence, and the Primer then answered it. Now such a noise is ignored.
+- **The cost:** speech the recogniser is very unsure about is now ignored too, and the child has to say it again. With a synthetic voice this never happened, not even very quietly or under loud noise. Nobody has tried it with a real child.
 - **Merge order:** any.
-- **One request:** speak a long sentence in voice mode once (item 2a).
+- **One request:** talk to it quietly and from across the room once, in both languages (item 2b).
