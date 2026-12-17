@@ -68,7 +68,7 @@ def test_fetch_lead_uses_correct_api_endpoint():
     fetch_lead("Photosynthesis", http_client=client, source=SIMPLE_ENGLISH)
     assert len(client.calls) == 1
     call = client.calls[0]
-    assert "simple.wikipedia.org" in call["url"]
+    assert call["url"] == SIMPLE_ENGLISH.api_url
     assert call["params"]["action"] == "query"
     assert call["params"]["prop"] == "extracts|info"
     assert call["params"]["exintro"] == 1
