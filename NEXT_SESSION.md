@@ -1,58 +1,46 @@
 # Primer — Next Session Brief
 
 **Audience:** future Claude Code session continuing work on this repo.
-**Last updated:** 2026-12-17 (UTC), second session of the day: one code PR is open, #488 (Whisper no longer invents sentences on noise, #486).
+**Last updated:** 2026-12-18 (UTC): one code PR is open, #490 (`llama-cpp-2` bump, item 4 of the last brief).
 
-**Open at close:** #488 (`fix/486-whisper-noise-sentences`) and the docs PR with this brief (`docs/next-session-2026-12-17b`). They touch different files and **merge in any order**. No new issue.
+**Open at close:** #490 (`chore/llama-cpp-2-bump`) and the docs PR with this brief (`docs/next-session-2026-12-18`). They touch different files and **merge in any order**. No new issue.
 
 **Since the last brief:**
-- **#484, #485 and the docs PR #487 are merged.** `main` CI is green; no CodeQL or Dependabot alert is open.
-- **#486 was the only host-completable issue open.** The other three (#260, #192, #170) need the owner or a device.
-- **Finding: the remedy #486 proposed is not enough alone.** `temperature_inc(0.0)` makes the output the same on every run, but silence still decodes to an invented sentence. With the retry off that sentence has a low score, so a floor on the score can drop it. With the retry on, invented sentences score like speech.
-- **Decisions taken without the owner** (both in #488):
-  - The floor is -1.0, whisper.cpp's own threshold. It was not tuned further.
-  - Unclear speech that scores below the floor is now dropped (the child has to repeat it) instead of being decoded again at random.
+- **#488 and the docs PR #489 are merged.** No CodeQL or Dependabot alert is open.
+- **No host-completable issue is open** (#260, #192, #170 need the owner or a device).
+- **The bump was verifiable here after all:** a 3B GGUF in `~/models/shieldstral/` and Ollama's blob store (`ollama show --modelfile <tag> | awk '/^FROM \//{print $2}'` prints a plain GGUF path) gave real-model runs.
+- **Found and fixed on the way:** a race in `backend_handle()` that made a second engine fail to load when two loaded at once (in #490).
 
 ## What we shipped this session
 
 > SHAs are branch-tip commits as pushed; squash-merge gives new ones on `main`.
 
-### #488 — `75d2a37`: Whisper no longer invents sentences on noise (closes #486)
-- **Bug:** when the VAD took a noise for speech, `ggml-small.bin` (German) sometimes returned a whole invented sentence, a different one on each decode. No phrase list can drop those, so it became a child turn.
-- **Cause, confirmed:** whisper.cpp decodes a failed guess again at higher temperatures, which samples at random. Those retries produced sentences with scores as high as real speech.
-- **Fix, two parts** (`primer-speech/src/whisper.rs`):
-  - The retry is off: `.temperature_inc(WHISPER_TEMPERATURE_INC)` (= 0) in `open_session`.
-  - `decode` returns no segments when the mean token log-probability is below `WHISPER_MIN_MEAN_TOKEN_LOGPROB` (-1.0). The check is the pure `decode_confidence::is_low_confidence` (new file, always compiled, 6 unit tests).
-- **Both consts** are in `primer-core/src/consts/speech.rs`.
-- **Tests:** the unit tests, and the `#[ignore]`'d real-model `noise_yields_no_invented_sentence` in `tests/whisper_stream_reuse.rs` (it failed before the fix with "Whisper invented ' und das ist der erste Teil des Videos.'").
-- **Docs:** CLAUDE.md (the STT-noise bullet), ROADMAP (the ambient-noise item).
-
-### Measurements (retry off, mean token log-probability)
-| Audio | Score | Result |
-|---|---|---|
-| Sentences invented on silence (0.8, 3, 8 s) and on 8 s of white noise, German model | -2.35, -2.41 | dropped by the floor |
-| "SWR 2020", "you", "Thank you.", "Thanks for watching!", "♪♪♪" on noise, hum and breath | -0.61 to -0.96 | kept by the floor, dropped by the phrase list |
-| `say` speech, English and German: clean, at 2 % volume, with white noise at 0.05 and 0.15 amplitude | -0.11 to -0.61 | kept |
-
-- The English model returned the same text with the retry on and off, on all 21 clips.
-- The German model returned the same text with the retry on and off on every speech clip that was decoded (9 of 12; the run was stopped early because the machine was busy).
-- Speech under the loudest noise is transcribed wrongly ("Why is this side loose?"), before and after: the floor does not change what Whisper hears.
+### #490 — `feaebde`: `llama-cpp-2` 0.1.146 → 0.1.161, OpenSSL workaround dropped
+- **Port** (`primer-inference/src/llamacpp/engine.rs`): since 0.1.159 the token calls are on `model.vocab()` and `token_to_piece` returns raw bytes.
+  - `vocab.tokenize(bytes, add_bos, parse_special = true)`: the same flags `str_to_token` used.
+  - The piece bytes go through the existing `encoding_rs` decoder, so a character split across two tokens is not broken.
+  - Generation stops on `vocab.is_eog` (EOS or an end-of-turn token), not on `token_eos` alone.
+- **`src/.cargo/config.toml` is deleted:** its only content was the #442 OpenSSL setting. The newer cpp-httplib builds against OpenSSL 4.
+- **Race fixed:** `backend_handle()` now uses `OnceLock::get_or_init` over a stored `Result`. Before, the loser of `LlamaBackend::init()` could read the cell before the winner stored its handle and fail with "backend init failed". The real-model smoke (two tests in parallel) failed on this first, then passed.
+- **Docs:** CLAUDE.md (the `LlamaCppBackend` bullet), the comments that named `AddBos` / `str_to_token`, the `encoding_rs` comment in `primer-inference/Cargo.toml`.
 
 ### Checks run
-- `cargo test -p primer-speech --lib decode_confidence` (6 passed; 3 failed first, against a stub).
-- The real-model tests, both models (13 passed; the new one failed first with the fix stashed).
-- `cargo test --workspace` (1618 passed), `primer-speech` with the voice features (165 passed).
-- Clippy: workspace, `primer-speech --features whisper`, `primer-cli --features speech`, `primer-gui --features speech`. Rustdoc: workspace and the `primer-speech` speech arm. fmt.
-- **Not run:** a microphone, the real VAD in front of the new decode, the GUI, any device, `macos-native-26`. Timings: the machine's load average was over 200 from other work, so no latency figure from this session is usable.
+- `cargo clean -p llama-cpp-sys-2`, then `cargo clippy -p primer-inference --features llamacpp --all-targets -D warnings` with no env setting (Homebrew `openssl@4` 4.1.0 installed).
+- Clippy: `primer-cli --features llamacpp`, workspace. Rustdoc: `primer-inference --features llamacpp`. fmt. `primer-inference` tests, default and `--features llamacpp`.
+- **Real models** (`--release --features llamacpp-metal`):
+  - `llamacpp_smoke`, both tests: Shieldstral 3B Q4_K_M (BOS add-once leg; it is a safety classifier and answers "no") and granite4.1 3B Q5_K_M (metadata leg, `add_bos_token=false`; said "The sky is blue on a clear day.").
+  - `llamacpp_bench` on granite, 30 s: 17 runs, 0 degenerate, TTFT p50 1089 ms / p95 1470 ms, decode mean 69 tok/s, min 53 tok/s. The machine's load average was about 27 from other work.
+  - On Shieldstral the bench reports all 13 runs degenerate (0 decode tokens): it answers in one token. Not a bug; use a chat model for the bench.
+- **Not run:** the full workspace test (the change touches only feature-gated code and the lock file), Linux or Android builds of the `llamacpp` arm (CI's Linux clippy covers Linux).
 
 ### Per-session sweep
 - **Inline-test detector:** clean.
-- **Oversized production files:** unchanged: `primer-speech/src/macos/stt.rs` 508, `primer-inference/src/cloud.rs` 503. `whisper.rs` is now 414.
+- **Oversized production files:** unchanged: `primer-speech/src/macos/stt.rs` 508, `primer-inference/src/cloud.rs` 503.
 
 ## What's next (concrete acceptance criteria)
 
-### 0. Merge #488 and the docs PR, in any order
-- **Acceptance:** every check on their heads passes, and #486 closes with #488.
+### 0. Merge #490 and the docs PR, in any order
+- **Acceptance:** every check on their heads passes, the `cargo clippy --features llamacpp` step of `feature-combos` included (it builds llama.cpp on Linux with no OpenSSL setting).
 
 ### 1. Sweep + inline-test detector: re-run EVERY session
 Commands are in the resume block.
@@ -85,15 +73,15 @@ Commands are in the resume block.
 - **Android (#260 checklist):** per-phrase speak + session-held `speaking` flag.
 
 ### 4. Host-completable issues (TDD each)
-- **None open.** #486 is fixed by #488; the open issues (#260, #192, #170) need the owner or a device.
+- **None open.** The open issues (#260, #192, #170) need the owner or a device.
 - Optional candidates:
   - **#480 follow-up:** a dropped turn's analysis starts only at the next drain, so the turn after it can wait the blocking timeouts (3 s classifier, 10 s extractor + comprehension) before its reply. If that is noticed, spawn the tasks from a drop guard (the `shortcut:` comment on `finish_dropped_turn`).
   - **#475 follow-up:** the `--speech` stop is seen only at the voice loop's `select!` points; on the macOS-native build (current-thread runtime) a Ctrl+C during synchronous TTS synthesis takes effect when that phrase ends. Fine unless someone notices.
   - **#476 follow-up:** expose `call_timeout` (CLI flag + GUI setting) only if a slow local model needs more than 60 s.
   - **#474 follow-up:** the lifecycle saves (open / resume / close) are not counted; count them if a failing close ever matters.
   - **#481 follow-up:** upgrade the installed Tauri CLI to 2.13 (`cargo install tauri-cli --version 2.13.1 --locked`, owner's machine) and update the two docs that name 2.11.1 (`docs/devel/android-build-quickstart.md`, `docs/devel/android-test-apk-build.md`). Not needed: CLI 2.11.1 builds the APK against the 2.13.1 crate.
-- **Bump `llama-cpp-2` past 0.1.159 and drop the OpenSSL setting** (follow-up to #450; needs a GGUF, so owner-gated to *verify*).
-  - **Acceptance:** `llamacpp/engine.rs` is ported to the renamed model/token API, the `llamacpp` clippy arm passes with `src/.cargo/config.toml`'s `[env]` entry removed, and `llamacpp_bench` produces tokens from a real GGUF.
+- **Done by #490:** the `llama-cpp-2` bump.
+- **Optional, #490 follow-up:** check whether Gemma 3 / Gemma 4 GGUFs load now. On 0.1.146 Ollama's converted gemma3/gemma4 blobs failed to load (ROADMAP, #201). The Ollama store here has `gemma4:e4b-it-qat`; run `llamacpp_smoke` on its blob. If it loads, record it in the ROADMAP #201 entry; if it fails, note the error there.
 
 ### 5. See the changes of #474–#481 in the real app (owner)
 - **#481, Android:** build the APK (command in the resume block), `adb install -r` it on the RedMagic, start a session and send one message. Then the `--features qnn` build: the first NPU token must still arrive (the DSP needs `extractNativeLibs`, which is still `true` in the built manifest). Then voice mode (`--features android-native`).
@@ -135,9 +123,15 @@ Commands are in the resume block.
 ## Open decisions / risks
 
 ### Owner decisions needed
-- **None blocking.** Two calls to confirm: the floor of -1.0, and dropping unclear speech instead of decoding it again (#488).
+- **None blocking.** Still to confirm from #488: the floor of -1.0, and dropping unclear speech instead of decoding it again.
 
-### This session (#488)
+### This session (#490)
+- **The stop now also fires on end-of-turn tokens** (`is_eog`). For a model whose EOS is not its end-of-turn token, replies used to run on until `max_tokens` or a stop sequence; now they end at the turn. This is the intended behaviour, but it changes the output of any such model. Granite and Shieldstral end their replies correctly.
+- **A failed `LlamaBackend::init()` is now cached for the process.** Before, the next call would try again. The only error `init` returns is "already initialised", which nothing else in the process triggers.
+- **The UTF-8 decode is checked only by reading and by the English replies above.** No test feeds a multi-byte character split across tokens. The decoder call is the one the llama-cpp-2 docs show.
+- **Gemma, Qwen3 and Llama 3.2 were not re-run** on the new release (the 2026-06-24 BOS confirmation used them).
+
+### From #488 (merged)
 - **Nobody has spoken into a microphone.** The evidence is synthetic speech (`say`) and generated noise through the real models.
 - **No child's voice was tested.** Children's speech is less clear than a synthetic adult voice and may score lower. Item 2b is the check.
 - **Unclear speech below the floor gets no reply.** The voice loop goes back to listening, as after any empty transcript. Before, such speech was decoded again at random, which could also return something the child did not say.
@@ -218,7 +212,7 @@ Commands are in the resume block.
 ### From #450–#452 (merged)
 - **#450: the setting applies to every build run from `src/`,** on every platform, CI included. llama.cpp is now always built without TLS support in its (unused) HTTP client.
 - **#450: no GGUF was loaded.** The lint arm compiles and links the library; nothing ran it.
-- **#450: `llama-cpp-2` stays at 0.1.146.** The bump is a separate, owner-gated task (item 4).
+- **#450: the `llama-cpp-2` bump followed in #490.**
 - **#451: the `primer://voice/response_complete` payload changed shape.** The two index fields are nullable and `next_turn_index` is new. `app.js` is the only reader.
 - **#451: nobody has watched it in a webview or on a device.** The logic ran under node with a fake DOM; the Rust side is tested.
 - **#451: after a TTS error, a reply that was already recorded kept no index.** Fixed by #464.
@@ -448,6 +442,8 @@ Commands are in the resume block.
 - **Stacking without a force-push:** `git merge <other-branch>` into the PR branch, resolve, push normally, `gh pr edit <N> --base <other-branch>`. For a conflict in a long single-line CLAUDE.md bullet, take the other branch's line (`git checkout --theirs CLAUDE.md` in a merge) and re-apply this branch's sentence with a script that asserts one match.
 - **Before bumping a `-sys` crate to fix a native build (#450):** check `~/.cargo/registry/src/*/` for a newer copy and grep its sources for the failing line first, then build it. A C++ fix can come with a renamed Rust API; if the Rust path cannot be run here, prefer a build setting and leave the bump as its own task.
 - **A cargo `[env]` entry reaches only build scripts that read it (#450):** CMake does not read `CMAKE_DISABLE_FIND_PACKAGE_*` from the environment. Only build scripts that forward `CMAKE_*` (grep each `build.rs` for `starts_with("CMAKE_")`) pass it on. Prove a setting took effect from the CI log: `gh run view --job <id> --log | grep 'Compiling <crate>'`.
+- **A one-shot init that can fail, behind a `OnceLock` (#490):** store the `Result` (`OnceLock<Result<T, String>>`) and call `get_or_init`. It runs the init once and makes concurrent callers wait. "Try init, ignore the error, read the cell" races: the cell is still empty while the winner's init runs.
+- **Real GGUFs without a download (#490):** `ollama show --modelfile <tag> | awk '/^FROM \//{print $2}'` prints the blob path, which `llama-cpp-2` loads as a normal GGUF (granite4.1 did; Ollama's own gemma3/gemma4 conversions did not on 0.1.146). Use a chat model for `llamacpp_bench`: a classifier that answers in one token makes every run "degenerate".
 - **`cargo update -p X --precise V` after editing the manifest picks the newest match:** with the requirement already raised, the lock went to 0.1.161 instead of the 0.1.159 asked for, and re-resolved an unrelated `windows-core`. Bump the lock first, or check `git diff Cargo.lock`.
 - **Reporting something back from inside a decorator (#443):** put a shared out-slot in `GenerationParams` (`ServedBySlot`, `#[serde(skip)]`) that only the caller who cares sets. A getter on the backend would not work: the subsystems share the same wrapped `Arc`, so their calls would overwrite the answer. A field on `TokenChunk` would have touched 39 struct literals across feature-gated crates. Clear the slot before each attempt and on a failed turn, and mutation-check both.
 - **Marking the bubble a reply landed in (#443):** capture `currentReplyRow()` *before* `finaliseStreamingBubble`, then pass the row to the async sidebar refresh. Do not look the row up by `data-turn-index`: a reply the session did not record has none (#451).
@@ -532,7 +528,7 @@ Commands are in the resume block.
 
 ```bash
 cd /Users/hherb/src/primer && git status --short && git checkout main && git pull --ff-only && git log --oneline -8 && gh pr list --state open
-# Open at close: #488 and the docs PR; independent, merge in any order.
+# Open at close: #490 and the docs PR; independent, merge in any order.
 S=/private/tmp/primer-scratch; mkdir -p "$S"   # or the session's scratchpad dir
 
 # === Oversized-file sweep + inline-test detector (re-verify EVERY session) ===
@@ -541,7 +537,13 @@ find crates -name '*.rs' -not -path '*/vendor/*' -not -name 'tests.rs' | xargs w
 for f in $(find crates -name '*.rs' -not -path '*/vendor/*' -not -name 'tests.rs' | xargs wc -l | awk '$1>500 && $2!="total"{print $2}'); do \
   awk '/#\[cfg\(test\)\]/{ln=NR} ln && NR==ln+1 && /^[[:space:]]*mod .*\{/{print FILENAME" inline mod @"NR}' "$f"; done
 
-# === #488 (#486) regression checks (on main only after it merges) ===
+# === #490 regression checks (on main only after it merges) ===
+~/.cargo/bin/cargo clean -p llama-cpp-sys-2 && ~/.cargo/bin/cargo clippy -p primer-inference --features llamacpp --all-targets -- -D warnings   # no OpenSSL setting needed
+G=$(ollama show --modelfile granite4.1:3b-q5_K_M | awk '/^FROM \//{print $2}')
+PRIMER_LLAMACPP_TEST_GGUF=$G ~/.cargo/bin/cargo test --release -p primer-inference --features llamacpp-metal --test llamacpp_smoke -- --ignored --nocapture 2>&1 | grep -E 'model said|bos decision|test result'   # 2 passed, in parallel
+~/.cargo/bin/cargo run --release -p primer-inference --example llamacpp_bench --features llamacpp-metal -- --model $G --duration-secs 30 2>&1 | grep -A3 '==='   # 0 degenerate
+
+# === #488 (#486) regression checks ===
 ~/.cargo/bin/cargo test -p primer-speech --lib decode_confidence                                         # 6 tests
 PRIMER_WHISPER_MODEL_MULTILINGUAL=~/.cache/primer/models/whisper/ggml-small.bin \
   ~/.cargo/bin/cargo test --release -p primer-speech --features whisper --test whisper_stream_reuse -- --ignored noise_yields   # 1 test
@@ -645,7 +647,7 @@ for spec in "-p primer-speech --features voice-loop,silero,whisper,piper,cpal,su
 
 ## Reporting back
 
-- **#488:** in a German voice session, a noise the Primer took for speech could become a whole made-up sentence, and the Primer then answered it. Now such a noise is ignored.
-- **The cost:** speech the recogniser is very unsure about is now ignored too, and the child has to say it again. With a synthetic voice this never happened, not even very quietly or under loud noise. Nobody has tried it with a real child.
+- **#490:** the local llama.cpp backend is on the current `llama-cpp-2` release, and the OpenSSL build workaround is gone. Tested with two real 3B models on this Mac: both answer, and the bench ran at about 69 tokens per second.
+- **Also fixed:** starting two local models at the same moment could fail with "backend init failed". It no longer does.
 - **Merge order:** any.
-- **One request:** talk to it quietly and from across the room once, in both languages (item 2b).
+- **Nothing needed from you** for this one. Item 2b (quiet speech, #488) is still open.
