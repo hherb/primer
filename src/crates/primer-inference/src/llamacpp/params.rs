@@ -21,6 +21,12 @@ use primer_core::error::InferenceError;
 use primer_core::inference::GenerationParams;
 use std::path::Path;
 
+/// Chat template for a GGUF that embeds none, or whose template does not
+/// compile. A plain `User:` / `Assistant:` transcript; rendered by
+/// [`crate::chat_template::ChatTemplate`] (llama.cpp's built-in engine
+/// knows only fixed formats and rejects it).
+pub const GENERIC_CHAT_TEMPLATE: &str = "{% for m in messages %}{% if m.role == 'system' %}{{ m.content }}\n{% elif m.role == 'user' %}User: {{ m.content }}\n{% else %}Assistant: {{ m.content }}\n{% endif %}{% endfor %}Assistant:";
+
 /// A feature-independent description of the sampler chain to build.
 ///
 /// `RealLlamaEngine` (behind the `llamacpp` feature) turns this into a real
@@ -221,6 +227,36 @@ pub fn validate_gguf_path(path: &Path) -> Result<(), InferenceError> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn generic_chat_template_renders_a_plain_transcript() {
+        use primer_core::inference::{Message, Prompt, Role};
+        let prompt = Prompt {
+            system: "Be kind.".into(),
+            messages: vec![
+                Message {
+                    role: Role::User,
+                    content: "hi".into(),
+                },
+                Message {
+                    role: Role::Assistant,
+                    content: "hello".into(),
+                },
+                Message {
+                    role: Role::User,
+                    content: "why?".into(),
+                },
+            ],
+        };
+        let rendered = crate::chat_template::ChatTemplate::compile(GENERIC_CHAT_TEMPLATE)
+            .unwrap()
+            .render(&prompt)
+            .unwrap();
+        assert_eq!(
+            rendered,
+            "Be kind.\nUser: hi\nAssistant: hello\nUser: why?\nAssistant:"
+        );
+    }
     use super::*;
     use primer_core::consts::inference::{LLAMACPP_GPU_LAYERS_ALL, LLAMACPP_GPU_LAYERS_CPU};
     use std::path::PathBuf;

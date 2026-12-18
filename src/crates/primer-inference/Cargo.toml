@@ -8,13 +8,13 @@ edition.workspace = true
 default = []
 
 # Qualcomm NPU backend (Phase 1.2). Adds the `qnn` module re-exporting
-# `QnnBackend`, plus the Genie FFI scaffold from `primer-qnn-sys` and the
-# `minijinja` chat-template renderer. Disabled by default so desktop CI
+# `QnnBackend`, plus the Genie FFI scaffold from `primer-qnn-sys`.
+# Disabled by default so desktop CI
 # and non-Android consumers stay light. Selecting this on a non-Android
 # host compiles fine — `QnnBackend::new` returns a typed error at runtime
 # via the `primer-qnn-sys` `PlatformUnsupported` path, exactly the shape
 # step 1.2.4 will need for the `--backend qnn` CLI flag.
-qnn = ["dep:primer-qnn-sys", "dep:minijinja"]
+qnn = ["dep:primer-qnn-sys"]
 
 # Embedded llama.cpp inference (Phase 1.1). Adds the `RealLlamaEngine`
 # body behind `LlamaCppBackend`. Non-default — compiles llama.cpp (C++),
@@ -40,7 +40,9 @@ thiserror.workspace = true
 
 # Optional — only pulled when the `qnn` feature is enabled.
 primer-qnn-sys = { workspace = true, optional = true }
-minijinja = { workspace = true, optional = true }
+# Chat-template rendering (QNN, and llama.cpp's fallback); pure Rust.
+minijinja.workspace = true
+minijinja-contrib.workspace = true
 
 # Optional — only pulled when the `llamacpp` feature is enabled.
 llama-cpp-2 = { workspace = true, optional = true }

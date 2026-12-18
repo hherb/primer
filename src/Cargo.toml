@@ -110,6 +110,7 @@ tauri-build = { version = "2" }
 # unsafe, ~150 KB compiled — small enough that the cost of pulling it in
 # only when the qnn feature is on is acceptable. Pinned to 2.x.
 minijinja = "2"
+minijinja-contrib = { version = "2", features = ["pycompat"] }
 
 # llama.cpp Rust binding (Phase 1.1 LlamaCppBackend). Compiles llama.cpp
 # via cmake/C++, so it is ONLY pulled behind primer-inference's non-default

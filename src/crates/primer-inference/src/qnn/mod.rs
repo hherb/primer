@@ -1,8 +1,8 @@
 //! Qualcomm NPU inference backend.
 //!
 //! Behind the `qnn` cargo feature on `primer-inference`. Pulls in
-//! [`primer_qnn_sys`] (the FFI scaffold from Phase 1.2 step 1.2.1) and
-//! [`minijinja`] for chat-template rendering.
+//! [`primer_qnn_sys`] (the FFI scaffold from Phase 1.2 step 1.2.1). Chat
+//! templates are rendered by the shared [`crate::chat_template`].
 //!
 //! ## Layered module shape
 //!
@@ -27,7 +27,7 @@ pub mod bench;
 pub mod genie;
 pub mod meta;
 pub mod metrics;
-pub mod template;
+pub use crate::chat_template as template;
 
 pub use backend::{QNN_NAME_PREFIX, QnnBackend};
 pub use genie::{GenieCallError, GenieDialog, GenieLibrary};

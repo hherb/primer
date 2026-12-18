@@ -18,6 +18,7 @@
 //! - `RknnBackend`: (TODO) Rockchip RKNN-LLM for RK1828 NPU.
 
 pub mod bench;
+pub mod chat_template;
 pub mod cloud;
 pub mod fallback;
 pub mod llamacpp;
