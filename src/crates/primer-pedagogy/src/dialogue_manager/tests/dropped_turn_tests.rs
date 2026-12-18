@@ -189,3 +189,55 @@ async fn a_completed_turn_is_analysed_once() {
 
     assert_eq!(stored_assessments(&dm, &storage).await.len(), 1);
 }
+
+/// A turn dropped in the summary call has already saved its reply and
+/// started its analysis, so the next turn does not wait for tasks that
+/// only start when it does.
+#[tokio::test]
+async fn a_turn_dropped_in_the_summary_has_already_started_its_analysis() {
+    let (dm, storage, _) = dm_with_a_turn_dropped_after_its_reply().await;
+
+    assert!(!dm.analysis_owed, "nothing is owed after the drop");
+    assert!(dm.classify_task.is_some(), "the classifier task is running");
+    let saved = storage.load_session(dm.session.id).await.unwrap().unwrap();
+    assert_eq!(saved.turns.len(), PRELOADED_TURNS + 2, "the reply is saved");
+}
+
+/// The summary is refreshed after the turn's save, so a refreshed
+/// summary is saved too.
+#[tokio::test]
+async fn a_refreshed_summary_is_saved() {
+    let storage: Arc<dyn SessionStore> = Arc::new(
+        SqliteSessionStore::open_for_locale(
+            std::path::Path::new(":memory:"),
+            primer_core::i18n::Locale::default(),
+        )
+        .unwrap(),
+    );
+    let mut dm = DialogueManager::new(
+        test_learner(),
+        // Already past its hanging first call, so it answers at once.
+        Arc::new(HangsOnFirstSummary(AtomicBool::new(true))),
+        Arc::new(EmptyKnowledge),
+        DialogueManagerStores {
+            session: Some(Arc::clone(&storage)),
+            learner: None,
+        },
+        default_subsystems(),
+        PedagogyConfig::default(),
+    );
+    dm.session.turns = make_test_session_with_turns(PRELOADED_TURNS, dm.learner.profile.id).turns;
+
+    dm.respond_to_streaming("why?", |_| {}).await.unwrap();
+
+    let saved = storage.load_session(dm.session.id).await.unwrap().unwrap();
+    assert_eq!(saved.summary, "summary");
+    assert_eq!(
+        saved.summary_through_turn_index,
+        dm.session.summary_through_turn_index
+    );
+    assert!(
+        saved.summary_through_turn_index > 0,
+        "the summary was refreshed"
+    );
+}
