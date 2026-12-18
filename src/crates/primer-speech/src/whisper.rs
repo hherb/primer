@@ -16,6 +16,16 @@
 //! less too, because the encoder does the same work for any window up to
 //! 30 s.
 //!
+//! # No invented sentences
+//!
+//! On silence or noise Whisper guesses, and whisper.cpp's temperature
+//! retry turned a failed guess into a confident-looking sentence that
+//! differed from run to run (issue #486). The retry is off
+//! (`WHISPER_TEMPERATURE_INC`), and `decode` returns nothing when the one
+//! remaining guess scores below `WHISPER_MIN_MEAN_TOKEN_LOGPROB`. Short
+//! silence phrases ("Thank you.", "SWR 2020") score above that floor; the
+//! voice loop's phrase list drops those.
+//!
 //! # Build prerequisites
 //!
 //! The `whisper` feature compiles `whisper-cpp-plus-sys`, which builds
@@ -27,6 +37,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use primer_core::consts::speech::WHISPER_TEMPERATURE_INC;
 use primer_core::error::{PrimerError, Result};
 use primer_core::speech::{
     AudioBuffer, Named, SpeechToText, StreamingSpeechToText, Transcript, TranscriptSegment,
@@ -36,6 +47,7 @@ use whisper_cpp_plus::{
     FullParams, SamplingStrategy, TranscriptionParams, WhisperContext, WhisperState,
 };
 
+use crate::decode_confidence::is_low_confidence;
 use crate::time_ms::clamp_signed_ms_to_u64;
 use state_cache::StateCache;
 
@@ -238,6 +250,7 @@ impl StreamingSpeechToText for WhisperStt {
             best_of: STREAMING_BEST_OF,
         })
         .language(&self.language)
+        .temperature_inc(WHISPER_TEMPERATURE_INC)
         .print_progress(false);
         Ok(Box::new(WhisperSession {
             state,
@@ -291,13 +304,27 @@ impl TranscriptionSession for WhisperSession {
 }
 
 /// Decode `audio` in one pass (whisper.cpp itself steps through anything
-/// longer than its 30 s window) and collect the segments.
+/// longer than its 30 s window) and collect the segments. Returns none
+/// when the decode is a low-confidence guess (see the module doc).
 fn decode(
     state: &mut WhisperState,
     params: FullParams,
     audio: &[f32],
 ) -> whisper_cpp_plus::Result<Vec<TranscriptSegment>> {
     state.full(params, audio)?;
+    let token_logprobs = (0..state.full_n_segments()).flat_map(|i| {
+        let state = &*state;
+        (0..state.full_n_tokens(i))
+            .filter_map(move |t| state.full_get_token_data(i, t))
+            .map(|token| token.plog)
+    });
+    if is_low_confidence(token_logprobs) {
+        tracing::debug!(
+            target: "primer::speech",
+            "whisper: dropped a low-confidence decode (no speech)"
+        );
+        return Ok(vec![]);
+    }
     (0..state.full_n_segments())
         .map(|i| {
             let (start, end) = state.full_get_segment_timestamps(i);

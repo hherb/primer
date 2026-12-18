@@ -20,6 +20,11 @@
 //! `finalize_returns_the_start_of_a_long_utterance` guards the other half:
 //! `finalize` must return everything the child said, not only the end.
 //!
+//! `noise_yields_no_invented_sentence` guards issue #486: silence and
+//! noise must not decode to a sentence nobody said. It needs the
+//! multilingual model (`PRIMER_WHISPER_MODEL_MULTILINGUAL`) and no
+//! recording; it generates its own clips.
+//!
 //! # How the smoke proves independence
 //!
 //! Rather than hard-coding expected words (brittle against WER), the smoke
@@ -413,5 +418,57 @@ mod reuse_smoke {
             normalize_transcript(&text).starts_with(&start),
             "finalize lost the start of the utterance: expected it to begin with {start:?}, got {text:?}"
         );
+    }
+
+    /// Decodes of one clip through one `WhisperStt` in the noise test. The
+    /// invented sentences of issue #486 changed from the second decode on.
+    const NOISE_DECODES: usize = 3;
+
+    /// What the German model may still return for silence or noise: the
+    /// short silence phrases the voice loop's phrase list drops
+    /// (`voice_loop/noise_transcript.rs`), in [`normalize_transcript`] form.
+    const KNOWN_SILENCE_PHRASES: &[&str] = &["", "das wars", "swr 2020"];
+
+    /// White noise from a fixed linear congruential generator, so the clip
+    /// is the same on every run.
+    fn white_noise(samples: usize, amplitude: f32) -> Vec<f32> {
+        let mut state: u64 = 3;
+        (0..samples)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                ((state >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0) * amplitude
+            })
+            .collect()
+    }
+
+    /// Issue #486: on these two clips `ggml-small.bin` returned a different
+    /// invented German sentence on each decode ("Ich habe noch ein paar
+    /// Sachen zu tun. …"). They must now give nothing, or a phrase the
+    /// voice loop drops.
+    #[test]
+    #[ignore = "needs PRIMER_WHISPER_MODEL_MULTILINGUAL (e.g. ggml-small.bin)"]
+    fn noise_yields_no_invented_sentence() {
+        let Some(model) = fixture("PRIMER_WHISPER_MODEL_MULTILINGUAL") else {
+            return;
+        };
+        let second = super::WHISPER_SAMPLE_RATE as usize;
+        let clips = [
+            ("3 s of silence", vec![0.0; 3 * second]),
+            ("8 s of white noise", white_noise(8 * second, 0.01)),
+        ];
+        let stt = WhisperStt::new(&model)
+            .expect("load model")
+            .with_language("de");
+        for (name, samples) in &clips {
+            for decode in 0..NOISE_DECODES {
+                let text = transcribe_one(&stt, samples);
+                assert!(
+                    KNOWN_SILENCE_PHRASES.contains(&normalize_transcript(&text).as_str()),
+                    "{name}, decode {decode}: Whisper invented {text:?}"
+                );
+            }
+        }
     }
 }
