@@ -3,7 +3,7 @@
 **Audience:** future Claude Code session continuing work on this repo.
 **Last updated:** 2026-12-18 (UTC, second session of the day): one code PR, the #480 follow-up (the summary refresh now runs after the turn's save and analysis spawns).
 
-**Open at close:** this session's PR (`fix/dropped-turn-summary-last`), code + this brief in one PR. Nothing stacked under it; it merges straight onto `main`. No new issue.
+**Open at close:** this session's PR #494 (`fix/dropped-turn-summary-last`), code + this brief in one PR. Nothing stacked under it; it merges straight onto `main`. No new issue.
 
 **Since the last brief:**
 - **#490, #491, #492 and #493 are merged** (#493 was a docs refresh of README, CLAUDE.md and `docs/devel/` against the code).
@@ -34,7 +34,7 @@
 
 ## What's next (concrete acceptance criteria)
 
-### 0. Merge this session's PR
+### 0. Merge #494
 - **Acceptance:** every check passes; `cargo test (default features)` is the required one.
 
 ### 1. Sweep + inline-test detector: re-run EVERY session
