@@ -44,8 +44,8 @@ minijinja = { workspace = true, optional = true }
 
 # Optional — only pulled when the `llamacpp` feature is enabled.
 llama-cpp-2 = { workspace = true, optional = true }
-# `token_to_piece` needs an `encoding_rs::Decoder`; this is also a transitive
-# dep of llama-cpp-2 0.1.146, so the version aligns naturally.
+# `token_to_piece` returns raw bytes and a token can end inside a multi-byte
+# character, so an `encoding_rs::Decoder` carries the partial bytes over.
 encoding_rs = { version = "0.8", optional = true }
 
 [dev-dependencies]
