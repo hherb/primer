@@ -50,7 +50,7 @@ mod real {
     use llama_cpp_2::llama_backend::LlamaBackend;
     use llama_cpp_2::llama_batch::LlamaBatch;
     use llama_cpp_2::model::params::LlamaModelParams;
-    use llama_cpp_2::model::{AddBos, LlamaChatMessage, LlamaChatTemplate, LlamaModel};
+    use llama_cpp_2::model::{LlamaChatMessage, LlamaChatTemplate, LlamaModel};
     use llama_cpp_2::sampling::LlamaSampler;
     use primer_core::error::{PrimerError, Result};
     use primer_core::inference::{GenerationParams, Prompt, Role};
@@ -65,26 +65,21 @@ mod real {
     const ADD_BOS_TOKEN_META_KEY: &str = "tokenizer.ggml.add_bos_token";
 
     /// Global llama.cpp backend handle. `LlamaBackend::init()` may be called
-    /// only once per process; this lazily initialises it.
-    static LLAMA_BACKEND: OnceLock<LlamaBackend> = OnceLock::new();
+    /// only once per process: a second call returns
+    /// `BackendAlreadyInitialized`. `get_or_init` runs it exactly once and
+    /// makes concurrent callers wait for that one result. An earlier version
+    /// ignored the second caller's error and read the cell, which was still
+    /// empty while the first caller's init ran, so two engines loaded at once
+    /// failed with "backend init failed".
+    static LLAMA_BACKEND: OnceLock<std::result::Result<LlamaBackend, String>> = OnceLock::new();
 
     fn backend_handle() -> Result<&'static LlamaBackend> {
-        if let Some(b) = LLAMA_BACKEND.get() {
-            return Ok(b);
-        }
-        // `LlamaBackend::init()` is a process-wide one-shot (internal CAS):
-        // only the first caller gets `Ok`, any concurrent caller gets
-        // `Err(BackendAlreadyInitialized)`. So we must NOT propagate the init
-        // error directly — a second `RealLlamaEngine::new`/`infer` racing the
-        // first would spuriously fail despite a healthy backend. Store on
-        // success, ignore the error otherwise, then read back the populated
-        // cell; only a genuinely-empty cell is a real failure.
-        if let Ok(b) = LlamaBackend::init() {
-            let _ = LLAMA_BACKEND.set(b);
-        }
         LLAMA_BACKEND
-            .get()
-            .ok_or_else(|| PrimerError::Inference("llama.cpp backend init failed".into()))
+            .get_or_init(|| LlamaBackend::init().map_err(|e| e.to_string()))
+            .as_ref()
+            .map_err(|e| {
+                PrimerError::Inference(format!("llama.cpp backend init failed: {e}").into())
+            })
     }
 
     /// Minimal fallback chat template for GGUFs that embed none.
@@ -142,9 +137,8 @@ mod real {
             // renders the BOS token to its text form; an empty/errored piece
             // (a model with no BOS) collapses to `None` so the literal-BOS
             // guard never matches the start of every prompt.
-            let mut bos_decoder = encoding_rs::UTF_8.new_decoder();
-            let bos_piece = model
-                .token_to_piece(model.token_bos(), &mut bos_decoder, true, None)
+            let vocab = model.vocab();
+            let bos_piece = String::from_utf8(vocab.token_to_piece(vocab.bos(), true, None))
                 .ok()
                 .filter(|s| !s.is_empty());
             let meta_add_bos = model
@@ -223,34 +217,31 @@ mod real {
                 .map_err(|e| PrimerError::Inference(format!("context: {e}").into()))?;
 
             // `apply_chat_template` returns plain text WITHOUT a prepended BOS
-            // token id, but `str_to_token` parses special tokens in its input,
-            // so a template that embeds a *literal* BOS marker (Gemma's
-            // `<bos>`, Llama 3's `<|begin_of_text|>`) already yields one BOS.
-            // Adding another via `AddBos::Always` produces a quality-degrading
+            // token id, but `tokenize` parses special tokens in its input, so a
+            // template that embeds a *literal* BOS marker (Gemma's `<bos>`,
+            // Llama 3's `<|begin_of_text|>`) already yields one BOS. Adding
+            // another (`add_special = true`) produces a quality-degrading
             // double-BOS (issue #201). `should_prepend_bos` combines the
             // literal-BOS-in-template check with the model's `add_bos_token`
             // metadata; the common chat models (no literal BOS, no metadata)
             // keep the historical add-once behaviour. Empirical cross-model
             // confirmation stays owner-gated (the llamacpp real-model smoke).
             let add_bos =
-                if should_prepend_bos(rendered, self.bos_piece.as_deref(), self.meta_add_bos) {
-                    AddBos::Always
-                } else {
-                    AddBos::Never
-                };
-            let tokens = self
-                .model
-                .str_to_token(rendered, add_bos)
-                .map_err(|e| PrimerError::Inference(format!("tokenize: {e}").into()))?;
+                should_prepend_bos(rendered, self.bos_piece.as_deref(), self.meta_add_bos);
+            let vocab = self.model.vocab();
+            // `parse_special = true`: special tokens in the rendered template
+            // (`<|im_start|>`, …) become their token ids, as before the bump.
+            let tokens = vocab.tokenize(rendered.as_bytes(), add_bos, true);
 
             // `tokens` is non-empty in practice: a non-trivial rendered prompt
-            // tokenizes to at least one token, and the `AddBos::Always` branch
-            // additionally guarantees a leading BOS. Guard explicitly anyway —
-            // since the per-model decision above can now pick `AddBos::Never`
-            // (issue #201), the no-BOS path is more reachable than before. An
-            // empty `tokens` would make `tokens.len() - 1` below underflow
-            // (panic in debug, wrap to usize::MAX in release → no token ever
-            // carries logits → garbage sampling); reject it cleanly instead.
+            // tokenizes to at least one token, and the `add_special = true`
+            // branch additionally guarantees a leading BOS. Guard explicitly
+            // anyway — since the per-model decision above can now pick
+            // `add_special = false` (issue #201), the no-BOS path is more
+            // reachable than before. An empty `tokens` would make
+            // `tokens.len() - 1` below underflow (panic in debug, wrap to
+            // usize::MAX in release → no token ever carries logits → garbage
+            // sampling); reject it cleanly instead.
             if tokens.is_empty() {
                 return Err(PrimerError::Inference(
                     "tokenization produced no tokens (empty prompt and model has no BOS)".into(),
@@ -308,14 +299,21 @@ mod real {
             for n_cur in (pos..).take(params.max_tokens as usize) {
                 let token = sampler.sample(&ctx, batch.n_tokens() - 1);
                 sampler.accept(token);
-                if token == self.model.token_eos() {
+                // End of generation: EOS, or an end-of-turn token such as
+                // `<|eot_id|>` / `<end_of_turn>` that chat models emit instead.
+                if vocab.is_eog(token) {
                     finish = FinishReason::Stop;
                     break;
                 }
-                let piece = self
-                    .model
-                    .token_to_piece(token, &mut decoder, false, None)
-                    .map_err(|e| PrimerError::Inference(format!("detok: {e}").into()))?;
+                // A token can end inside a multi-byte character; the decoder
+                // keeps the partial bytes for the next token.
+                let bytes = vocab.token_to_piece(token, false, None);
+                let mut piece = String::with_capacity(
+                    decoder
+                        .max_utf8_buffer_length(bytes.len())
+                        .unwrap_or(bytes.len()),
+                );
+                let _ = decoder.decode_to_string(&bytes, &mut piece, false);
                 accumulated.push_str(&piece);
                 // Check for a stop sequence BEFORE forwarding so the matched
                 // marker text is never shown to the child. Emit only the part
