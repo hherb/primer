@@ -1,3 +1,5 @@
+> **Superseded.** This is the May 2026 brief, kept for history. The current next-session brief is [NEXT_SESSION.md](NEXT_SESSION.md); the current state of the project is in [README.md](README.md) and [ROADMAP.md](ROADMAP.md).
+
 # Primer — Next Session Brief
 
 **Audience:** future Claude Code session continuing work on this repo.

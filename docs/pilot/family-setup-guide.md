@@ -153,6 +153,15 @@ to talk to it:
   is a normal one-time Android permission prompt, and it needs to be
   accepted for voice mode to work.
 
+  Voice mode carries on the conversation that is already open, so the
+  Primer still remembers what was said by typing. It starts speaking as soon
+  as the first sentence of its reply is ready, and it never talks over your
+  child: if your child starts speaking again while the Primer is still
+  thinking, the Primer stops and listens. To end voice mode, your child can
+  say "goodbye" (in German, "tschüss"), or tap the **Voice mode** button
+  again; the app then returns to the list of sessions, where the
+  conversation can be picked up again later.
+
 Remind your child that the Primer likes to ask questions back — if it asks
 "how do you know that?" instead of just answering, that's by design, not a
 malfunction.
@@ -172,9 +181,20 @@ malfunction.
   2. **No internet connection.** The app needs an active Wi-Fi or mobile
      data connection to reach the AI provider — conversations are not
      processed on the phone itself in this test build.
-- **Voice mode doesn't respond.** Check that microphone permission was
-  granted (Android Settings → Apps → Primer → Permissions → Microphone). If
-  it was previously denied, you may need to enable it there manually.
+- **"Microphone permission is needed for voice mode."** Microphone access
+  was denied. Tap **Open settings** on that banner (or go to Android
+  Settings → Apps → Primer → Permissions → Microphone), allow the
+  microphone, and switch voice mode on again.
+- **Voice mode ignores something your child said.** The Primer drops sounds
+  it cannot make out clearly, so that background noise never turns into
+  words your child didn't say. Ask your child to say it again a little
+  closer to the phone, or in a quieter spot.
+- **A banner says "No usable results for 3 or more calls in a row" or "The
+  session database refused 3 or more saves in a row".** Your child can keep
+  talking to the Primer, but part of what it records is not being saved: in
+  the first case its notes on how your child is learning, in the second
+  possibly the conversation itself. Take a screenshot of the banner and send
+  it to whoever gave you this test build.
 - **Still stuck?** Contact whoever gave you this test build — screenshots of
   any error message are very helpful for us to track down the problem.
 

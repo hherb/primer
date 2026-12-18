@@ -126,10 +126,11 @@ impl DialogueManager {
     /// is preserved verbatim — no point burning an LLM call to
     /// regenerate identical work.
     ///
-    /// Note: the in-memory `LearnerModel` (built from CLI flags) is
-    /// not reconciled with `loaded.learner_id`; they may diverge until
-    /// a learner persistence layer lands. The session's `learner_id`
-    /// is preserved as loaded.
+    /// Note: this method does not reconcile the in-memory `LearnerModel`
+    /// with `loaded.learner_id`. Loading the matching learner is the
+    /// caller's job (`primer_engine::reconcile_persisted_learner`, which
+    /// both binaries run before building the manager). The session's
+    /// `learner_id` is preserved as loaded.
     pub async fn resume_session(&mut self, loaded: Session) -> Result<()> {
         // Drain tasks spawned by the outgoing session before swapping it out:
         // their turn indices point into that session, so applying them later

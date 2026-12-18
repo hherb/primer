@@ -111,9 +111,10 @@ impl SqliteSessionStore {
     /// Use `:memory:` for an in-memory database.
     ///
     /// Creates the schema if missing, sets `PRAGMA foreign_keys = ON`,
-    /// asserts/sets `PRAGMA user_version`, and applies v2 through v6
-    /// migrations to bring older DBs up to date. The migrations are
-    /// idempotent — safe to run on a fresh DB or any pre-v6 DB. A version
+    /// asserts/sets `PRAGMA user_version`, and applies the v2 through
+    /// current (`schema::USER_VERSION`) migrations to bring older DBs up
+    /// to date. The migrations are idempotent — safe to run on a fresh DB
+    /// or any older one. A version
     /// newer than this build understands is a hard error rather than a
     /// silent downgrade.
     pub fn open_for_locale(path: &Path, locale: primer_core::i18n::Locale) -> Result<Self> {

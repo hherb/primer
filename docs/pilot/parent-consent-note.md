@@ -13,11 +13,20 @@ encourages breaks.
 - **Your child's conversations and learning history stay on the device.** The
   app stores them in the phone's private app storage. They are not uploaded to
   us and we do not collect them.
-- **To generate each reply, the app sends the text of the current
-  conversation turn to the AI provider you choose** (OpenAI or Anthropic), using
-  the API key *you* provide. That request travels over an encrypted (HTTPS)
-  connection. The provider processes the text under **their** privacy terms and
-  policies — please review the terms of whichever provider you pick.
+- **To generate each reply, the app sends a request to the AI provider you
+  choose** (OpenAI or Anthropic), using the API key *you* provide. The AI keeps
+  no memory between requests, so each request carries what it needs to answer
+  well: your child's first name (as entered in Settings) and age, the recent
+  part of the conversation (up to the last 20 messages), a short summary of
+  earlier parts of the conversation, any earlier messages that relate to the
+  current question, and words your child has met before that are due for
+  gentle review. After each reply the app also sends the latest exchange,
+  with a few messages before it, in three short background requests that
+  judge how engaged your child is, which topics came up, and how well your
+  child understood them. In a long conversation the app also, from time to
+  time, sends the older messages to have them summarised. These requests travel over an encrypted (HTTPS)
+  connection. The provider processes the text under **their** privacy terms
+  and policies — please review the terms of whichever provider you pick.
 - We (the Primer project) do **not** receive your child's conversations, name,
   age, or usage. There is no analytics or tracking in this build.
 - The API key you enter is stored only in the app's private storage on that one

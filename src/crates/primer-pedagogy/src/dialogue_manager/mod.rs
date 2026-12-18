@@ -13,12 +13,11 @@
 //!
 //! # Ownership model
 //!
-//! `inference` and `knowledge` are borrowed references (`&'a dyn …`):
-//! they are only used synchronously inside method bodies and need no
-//! cross-turn lifetime. By contrast, `storage` and `classifier` are
-//! `Arc<dyn …>` because the post-response classifier task (Task 23)
-//! will capture them inside a `tokio::spawn` future, which requires
-//! `'static` — borrowed references cannot satisfy that bound.
+//! Every collaborator (`inference`, `knowledge`, `storage`, the three
+//! analysis subsystems, the embedder) is an `Arc<dyn …>`: the manager has
+//! no lifetime parameter, so a host can keep it long-lived (the GUI holds
+//! it in Tauri state), and the post-response tasks can capture what they
+//! need inside a `tokio::spawn` future, which requires `'static`.
 
 use std::sync::Arc;
 

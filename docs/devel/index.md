@@ -20,15 +20,15 @@ Three suggested orderings depending on why you are here:
 
 | # | Chapter | What it covers |
 |---|---|---|
-| 01 | [Getting started](01-getting-started.md) | Clone, build, first run, env files, tests, logging. |
-| 02 | [Architecture overview](02-architecture-overview.md) | Trait-based abstraction, the 15-crate graph, pedagogical principles. |
-| 03 | [Inference and pedagogy](03-inference-and-pedagogy.md) | `InferenceBackend` impls (stub/cloud/ollama/openai-compat/llamacpp/qnn + fallback/router), `DialogueManager`, `decide_intent`, retry, error i18n. |
+| 01 | [Getting started](01-getting-started.md) | Clone, build, first run, env files, backends, desktop GUI, tests, logging, where data lives. |
+| 02 | [Architecture overview](02-architecture-overview.md) | Trait-based abstraction, the 15-crate dependency graph, pedagogical principles. |
+| 03 | [Inference and pedagogy](03-inference-and-pedagogy.md) | `InferenceBackend` impls (stub/cloud/ollama/openai-compat (incl. deepseek)/llamacpp/qnn + fallback/router), `DialogueManager`, `decide_intent`, retry, error i18n. |
 | 04 | [Knowledge and retrieval](04-knowledge-and-retrieval.md) | FTS5 + hybrid retrieval, embedders, seed corpus, locales. |
 | 05 | [Storage and sessions](05-storage-and-sessions.md) | Session/learner stores, schema migrations, long-term memory. |
 | 06 | [Classifiers and the learner model](06-classifiers-and-learner-model.md) | Classifier/extractor/comprehension trio, vocab Leitner box. |
-| 07 | [Speech and the voice loop](07-speech-and-voice-loop.md) | VAD/STT/TTS, vendored crates, speech_loop state machine. |
-| 08 | [Testing and debugging](08-testing-and-debugging.md) | Test layout, RUST_LOG, common pitfalls, debugging recipes. |
-| 09 | [Contributing](09-contributing.md) | PR workflow, commits, style, where to find open work. |
+| 07 | [Speech and the voice loop](07-speech-and-voice-loop.md) | VAD/STT/TTS, vendored crates, the shared `voice_loop` state machine. |
+| 08 | [Testing and debugging](08-testing-and-debugging.md) | Test layout, RUST_LOG, `--verbose` and the CLI's operator notes, common pitfalls, debugging recipes. |
+| 09 | [Contributing](09-contributing.md) | PR workflow, commits, style, the CI gates, where to find open work. |
 
 ## How do I…?
 
@@ -53,12 +53,12 @@ The chapters use a small set of callout markers so the eye can skip to the bit i
 - `> **Why:**` — rationale for a non-obvious design choice. When you see one of these, the answer to "why didn't they just do X instead?" is in the box.
 - `> **Recipe — <Action>:**` — a worked example with numbered steps. Recipes are linked from the [How do I…?](#how-do-i) table above.
 
-Inline code references use markdown links pointing at the relevant file (and sometimes a line range), e.g. `primer-pedagogy/src/dialogue_manager/turn.rs`. Paths are relative to `src/` (the workspace root) unless the link explicitly starts with `../` to escape into the repo root for `README.md` / `ROADMAP.md` / similar.
+Inline code references use markdown links pointing at the relevant file (and sometimes a line range), e.g. `primer-pedagogy/src/dialogue_manager/turn/mod.rs`. The path you *read* is relative to `src/crates/`; the link *target* is relative to this folder (`../../src/crates/…`), and `../../README.md`, `../../ROADMAP.md` and similar reach the repo root.
 
 Code blocks that show file content start with a path comment so you know where the snippet lives:
 
 ```rust
-// src/crates/primer-core/src/lib.rs
+// src/crates/primer-core/src/inference.rs
 pub trait InferenceBackend: Send + Sync { /* ... */ }
 ```
 

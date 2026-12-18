@@ -54,18 +54,25 @@ robotic edge. For substantially better quality:
 
 ## A/B comparison with Whisper + Piper
 
-`gui-config.json` carries a `speech.backend` field:
+Speech recognition and speech synthesis are chosen separately, in
+**Settings → Speech**: an STT dropdown (Whisper / macOS Native) and a TTS
+dropdown (Piper / Supertonic / macOS Native). Options whose cargo feature is
+not compiled into the build are shown but disabled, with a rebuild hint.
+Switch, start voice mode again, and compare. The choices are stored in
+`gui-config.json`:
 
 ```json
 {
   "speech": {
-    "backend": "macos-native"
+    "stt_backend": "macos-native",
+    "tts_backend": "macos-native"
   }
 }
 ```
 
-Valid values: `"macos-native"` or `"whisper-piper"`. Default is
-`whisper-piper`. Switch and restart to compare.
+Defaults are `whisper` and `piper`. An older config that still carries the
+pre-split `"backend": "macos-native"` (or `"whisper-piper"`) field is
+migrated to the matching pair on load.
 
 ## Supported locales
 
@@ -74,17 +81,19 @@ Valid values: `"macos-native"` or `"whisper-piper"`. Default is
 | English (en-US) | Samantha / Ava | yes (pre-installed) |
 | German (de-DE) | Anna | yes (manual install) |
 
-Other locales fall through to the Whisper + Piper path even when
-`macos-native` is configured.
+Other locales are not supported by the macOS-native engines: voice mode
+reports that on-device recognition is unavailable rather than falling back
+to Apple's network recogniser. Pick Whisper (and Piper or Supertonic) for
+them.
 
 ## Known limitations
 
 - **Hindi is unsupported on the macos-native backend.** Apple's
   SFSpeechRecognizer does not ship an on-device `hi-IN` model on
-  macOS 13–15. The newer SpeechAnalyzer API on macOS 26+ adds Hindi
-  but is not yet exposed by the Rust bindings we depend on. Hindi
-  evaluators should use the cross-platform Whisper + Piper build
-  for now.
+  macOS 13–15, and the separate `macos-native-26` build (SpeechAnalyzer,
+  macOS 26+) does not support `hi-IN` either as of macOS 26.5. Hindi
+  evaluators should use Whisper for recognition with Supertonic for
+  synthesis (`--features supertonic`).
 
 - **Per-phrase TTS startup ~380–640 ms.** AVSpeechSynthesizer carries
   a fixed per-call startup cost (Samantha ~380 ms, Anna ~640 ms).

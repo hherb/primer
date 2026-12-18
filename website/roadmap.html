@@ -67,8 +67,10 @@
     <ul>
       <li>Offline voice loop (voice detection → transcription → response → synthesis) — working today</li>
       <li>Strict turn-taking: no barge-in either direction, by pedagogical design</li>
-      <li>Native Apple speech engines on macOS; multilingual synthesis incl. Hindi in evaluation</li>
-      <li>Ahead: ambient-noise robustness, echo cancellation, voice-profile selection</li>
+      <li>The reply is spoken as it is generated, starting with its first sentence</li>
+      <li>Native Apple speech engines on macOS; the phone's own on-device speech engines on Android; multilingual synthesis incl. Hindi in evaluation</li>
+      <li>Speech-recogniser artefacts on silence and noise are dropped before they become part of the conversation</li>
+      <li>Ahead: checking noise handling with real children's recordings, echo cancellation, voice-profile selection</li>
     </ul>
   </div>
 
@@ -119,6 +121,10 @@
   <div class="milestone">
     <time datetime="2026-06-15">15 June 2026</time>
     <p>On-device throughput measured inside the app: ~25.7 tokens/s sustained, first token in under a second — well past the target for comfortable conversation.</p>
+  </div>
+  <div class="milestone">
+    <time datetime="2026-06-19">19 June 2026</time>
+    <p>A first fully offline spoken turn on the phone, in airplane mode: the child speaks, the phone's own recogniser transcribes, the reply is generated on the neural processor, and the phone's own voice speaks it. A proof of concept; longer test runs are still ahead.</p>
   </div>
 </section>
 

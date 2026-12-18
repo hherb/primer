@@ -151,10 +151,11 @@ primer-engine = { path = "crates/primer-engine" }
 # The published 0.1.9 was built against rc.9; the intersection of supported
 # ort versions between piper-rs 0.1.x and silero-vad-rust 6.2 is empty.
 piper-rs = { path = "vendor/piper-rs" }
-# Vendored silero-vad-rust patched to replace u32::is_multiple_of (still
-# unstable, see #128101) with `% N == 0`. Two call sites in model.rs and
-# utils_vad.rs. Drop this patch once is_multiple_of is stabilised upstream
-# AND a silero-vad-rust release picks up the API surface.
+# Vendored silero-vad-rust 6.2.1 with three patches: `is_multiple_of(N)`
+# replaced by `% N == 0` (obsolete since that API stabilised in Rust 1.87,
+# harmless); `load-dynamic` removed from its ort features so ONNX Runtime
+# links statically; and a crate-level allow for two upstream warnings.
+# Drop the patch once an upstream release no longer needs the ort change.
 silero-vad-rust = { path = "vendor/silero-vad-rust" }
 # Vendored ort-sys 2.0.0-rc.10 (verbatim) with a one-arm cfg patch in
 # src/internal/dirs.rs adding `target_os = "android"` to `cache_dir()`.
