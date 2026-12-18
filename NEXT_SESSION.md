@@ -1,21 +1,43 @@
 # Primer — Next Session Brief
 
 **Audience:** future Claude Code session continuing work on this repo.
-**Last updated:** 2026-12-18 (UTC): one code PR is open, #490 (`llama-cpp-2` bump, item 4 of the last brief).
+**Last updated:** 2026-12-18 (UTC): one new code PR, the Jinja chat-template fallback for llama.cpp, stacked on #490 and #491.
 
-**Open at close:** #490 (`chore/llama-cpp-2-bump`) and the docs PR with this brief (`docs/next-session-2026-12-18`). They touch different files and **merge in any order**. No new issue.
+**Open at close:** #490 (`chore/llama-cpp-2-bump`), #491 (`docs/next-session-2026-12-18`) and this session's PR (`fix/llamacpp-jinja-template`). **Merge #490 and #491 first**, then this one. #491 and this PR both edit `NEXT_SESSION.md`, and squash-merging gives #490/#491 new SHAs on `main`, so after they land this branch needs `git fetch && git rebase --onto origin/main d77fe1e fix/llamacpp-jinja-template && git push --force-with-lease` (replays only this session's commits). No new issue.
 
 **Since the last brief:**
-- **#488 and the docs PR #489 are merged.** No CodeQL or Dependabot alert is open.
+- **The owner asked to presume #490 and #491 merge** and to stack on them; this branch starts from a merge of the two (`d77fe1e`).
+- **Item 4's optional Gemma check found a bug:** Gemma 4 loads on `llama-cpp-2` 0.1.161, but every turn failed with `chat template: ffi error -1`. Fixed in this session's PR.
 - **No host-completable issue is open** (#260, #192, #170 need the owner or a device).
-- **The bump was verifiable here after all:** a 3B GGUF in `~/models/shieldstral/` and Ollama's blob store (`ollama show --modelfile <tag> | awk '/^FROM \//{print $2}'` prints a plain GGUF path) gave real-model runs.
-- **Found and fixed on the way:** a race in `backend_handle()` that made a second engine fail to load when two loaded at once (in #490).
 
 ## What we shipped this session
 
 > SHAs are branch-tip commits as pushed; squash-merge gives new ones on `main`.
 
-### #490 — `feaebde`: `llama-cpp-2` 0.1.146 → 0.1.161, OpenSSL workaround dropped
+### This PR — `d49e6f4`: llama.cpp renders the templates llama.cpp does not know
+- **The bug:** llama.cpp's built-in template engine (`apply_chat_template`) matches a template against a fixed list of formats by substring; for any other it returns -1. So every turn failed for:
+  - Gemma 4 (Ollama's `gemma4:e4b-it-qat` blob; it loads since #490).
+  - **Any GGUF without a template:** the old `GENERIC_CHAT_TEMPLATE` fallback was Jinja, which the built-in engine cannot read, so the "fallback" failed too.
+- **The fix** (`primer-inference/src/llamacpp/engine.rs::render_prompt`): try the built-in engine first (unchanged for the formats it knows: granite, Qwen, Llama 3, Gemma 2), and on failure render the GGUF's own template as Jinja; `GENERIC_CHAT_TEMPLATE` (now in `llamacpp/params.rs`, with a test) when there is none or it does not compile.
+- **The renderer is QNN's**, moved: `qnn/template.rs` → `primer-inference/src/chat_template.rs` (`qnn::template` re-exports it). New:
+  - `minijinja-contrib`'s `pycompat` callback: Hugging Face templates call `.get` / `.split` / `.strip`; Gemma 4's failed on `message.get(...)` without it.
+  - `bos_token` / `eos_token` (`with_special_tokens`; empty for QNN, as before) and `raise_exception`.
+  - `compile_or_fallback(src, fallback)`.
+  - `minijinja` is no longer optional (pure Rust); the `qnn` feature no longer lists it.
+- **Lock:** adds `minijinja-contrib` 2.24.0 and moves `minijinja` 2.20 → 2.24 (contrib's requirement).
+- **Docs:** CLAUDE.md (the `LlamaCppBackend` bullet, the QNN module layout), README (`LlamaCppBackend`), ROADMAP (#201 Gemma 4 update + a new entry), the `llamacpp_smoke` doc comment.
+
+### Checks run (this PR)
+- **Real models** (`--release --features llamacpp-metal`, `llamacpp_smoke`, both tests):
+  - Gemma 4 e4b: render head `<bos><|turn>system…`, `BosDecision { template_embeds_bos: true, prepend_bos: false }`: the **first real model on the literal-`<bos>` leg** of the #201 guard (one BOS). Said "The sky is typically blue on a clear day."
+  - Granite 4.1 3B Q5_K_M: unchanged (built-in path, `prepend_bos: false` via metadata).
+  - `llamacpp_bench` on Gemma 4, 30 s: 22 runs, 0 degenerate, TTFT p50 641 ms / p95 1005 ms, decode mean 74 tok/s.
+  - MedGemma 1.5 4B (gemma3 architecture, Ollama blob) still does not load: `gemma3.attention.layer_norm_rms_epsilon` not found (Ollama's conversion, not ours).
+- `cargo test --workspace` (1635 passed, 0 failed); `primer-inference` tests default, `--features qnn` (309 lib), `--features llamacpp`.
+- Clippy `-D warnings`: workspace, `primer-inference --features qnn` (host and `aarch64-linux-android`), `--features llamacpp`. Rustdoc `-D warnings`: `primer-inference` default / `qnn` / `llamacpp`. fmt.
+- **Not run:** the `primer-cli` / `primer-gui` feature arms (they do not touch the changed code beyond the new default dependency); the generic template against a real template-less GGUF (none here; its unit test renders it).
+
+### Earlier, still open: #490 — `feaebde`: `llama-cpp-2` 0.1.146 → 0.1.161, OpenSSL workaround dropped
 - **Port** (`primer-inference/src/llamacpp/engine.rs`): since 0.1.159 the token calls are on `model.vocab()` and `token_to_piece` returns raw bytes.
   - `vocab.tokenize(bytes, add_bos, parse_special = true)`: the same flags `str_to_token` used.
   - The piece bytes go through the existing `encoding_rs` decoder, so a character split across two tokens is not broken.
@@ -39,8 +61,9 @@
 
 ## What's next (concrete acceptance criteria)
 
-### 0. Merge #490 and the docs PR, in any order
-- **Acceptance:** every check on their heads passes, the `cargo clippy --features llamacpp` step of `feature-combos` included (it builds llama.cpp on Linux with no OpenSSL setting).
+### 0. Merge #490 and #491, then rebase and merge this session's PR
+- **Acceptance:** every check on #490/#491 passes, the `cargo clippy --features llamacpp` step of `feature-combos` included (it builds llama.cpp on Linux with no OpenSSL setting).
+- Then `git rebase --onto origin/main d77fe1e fix/llamacpp-jinja-template`, force-push, and the PR's checks pass (`feature-combos` runs `primer-inference --features qnn` tests, which now include the moved template tests).
 
 ### 1. Sweep + inline-test detector: re-run EVERY session
 Commands are in the resume block.
@@ -81,7 +104,10 @@ Commands are in the resume block.
   - **#474 follow-up:** the lifecycle saves (open / resume / close) are not counted; count them if a failing close ever matters.
   - **#481 follow-up:** upgrade the installed Tauri CLI to 2.13 (`cargo install tauri-cli --version 2.13.1 --locked`, owner's machine) and update the two docs that name 2.11.1 (`docs/devel/android-build-quickstart.md`, `docs/devel/android-test-apk-build.md`). Not needed: CLI 2.11.1 builds the APK against the 2.13.1 crate.
 - **Done by #490:** the `llama-cpp-2` bump.
-- **Optional, #490 follow-up:** check whether Gemma 3 / Gemma 4 GGUFs load now. On 0.1.146 Ollama's converted gemma3/gemma4 blobs failed to load (ROADMAP, #201). The Ollama store here has `gemma4:e4b-it-qat`; run `llamacpp_smoke` on its blob. If it loads, record it in the ROADMAP #201 entry; if it fails, note the error there.
+- **Done this session:** the Gemma check. Gemma 4 loads and now answers (Jinja fallback); Ollama's gemma3 blobs still fail to load (recorded in ROADMAP #201).
+- **Optional, Jinja-fallback follow-ups:**
+  - Templates that call `strftime_now` (Llama 3.1+ date line) would fail to render under minijinja. Not reached today: llama.cpp's built-in engine handles Llama 3. Add the function if a model that needs it falls through.
+  - Run `llamacpp_smoke` on an upstream (non-Ollama) Gemma 3 GGUF to see whether the gemma3 load failure is Ollama's conversion only. Needs a download (owner).
 
 ### 5. See the changes of #474–#481 in the real app (owner)
 - **#481, Android:** build the APK (command in the resume block), `adb install -r` it on the RedMagic, start a session and send one message. Then the `--features qnn` build: the first NPU token must still arrive (the DSP needs `extractNativeLibs`, which is still `true` in the built manifest). Then voice mode (`--features android-native`).
@@ -125,7 +151,15 @@ Commands are in the resume block.
 ### Owner decisions needed
 - **None blocking.** Still to confirm from #488: the floor of -1.0, and dropping unclear speech instead of decoding it again.
 
-### This session (#490)
+### This session (Jinja fallback PR)
+- **A template llama.cpp knows still goes through llama.cpp.** Only a failed built-in render falls through to minijinja. A model whose template llama.cpp *mis*-detects (a substring match on the wrong format) would still be rendered wrongly; that was so before too.
+- **The fallback is logged at `debug` only** (`llama.cpp chat template failed, using Jinja`), once per turn. A template that does not compile is logged at `warn`, once at load.
+- **The Jinja render's `bos_token` is the literal BOS text** (e.g. `<bos>`), so a template that starts with it tokenizes to one BOS and the #201 guard skips the prepend: confirmed on Gemma 4. A template that writes `{{ bos_token }}` mid-prompt (none known) would get an extra BOS token there.
+- **minijinja 2.20 → 2.24 also reaches QNN.** Its template tests pass; no device run.
+- **pycompat widens what QNN's `primer-meta.json` templates may use;** a template that failed before may now render. Nothing that rendered before renders differently (the context only gained `bos_token` / `eos_token`, empty for QNN).
+- **Only Gemma 4 e4b was run** through the fallback. The bigger Gemma 4 sizes in the Ollama store (12b, 26b, 31b) were not.
+
+### From #490 (open)
 - **The stop now also fires on end-of-turn tokens** (`is_eog`). For a model whose EOS is not its end-of-turn token, replies used to run on until `max_tokens` or a stop sequence; now they end at the turn. This is the intended behaviour, but it changes the output of any such model. Granite and Shieldstral end their replies correctly.
 - **A failed `LlamaBackend::init()` is now cached for the process.** Before, the next call would try again. The only error `init` returns is "already initialised", which nothing else in the process triggers.
 - **The UTF-8 decode is checked only by reading and by the English replies above.** No test feeds a multi-byte character split across tokens. The decoder call is the one the llama-cpp-2 docs show.
@@ -528,7 +562,8 @@ Commands are in the resume block.
 
 ```bash
 cd /Users/hherb/src/primer && git status --short && git checkout main && git pull --ff-only && git log --oneline -8 && gh pr list --state open
-# Open at close: #490 and the docs PR; independent, merge in any order.
+# Open at close: #490, #491, then fix/llamacpp-jinja-template (rebase it first: item 0).
+# If they are not merged yet: git checkout fix/llamacpp-jinja-template
 S=/private/tmp/primer-scratch; mkdir -p "$S"   # or the session's scratchpad dir
 
 # === Oversized-file sweep + inline-test detector (re-verify EVERY session) ===
@@ -536,6 +571,12 @@ cd /Users/hherb/src/primer/src
 find crates -name '*.rs' -not -path '*/vendor/*' -not -name 'tests.rs' | xargs wc -l | awk '$1>500 && $2!="total"' | sort -rn
 for f in $(find crates -name '*.rs' -not -path '*/vendor/*' -not -name 'tests.rs' | xargs wc -l | awk '$1>500 && $2!="total"{print $2}'); do \
   awk '/#\[cfg\(test\)\]/{ln=NR} ln && NR==ln+1 && /^[[:space:]]*mod .*\{/{print FILENAME" inline mod @"NR}' "$f"; done
+
+# === Jinja chat-template fallback (this session) ===
+~/.cargo/bin/cargo test -p primer-inference --lib -- chat_template generic_chat_template   # 17 tests
+~/.cargo/bin/cargo test -p primer-inference --features qnn --lib chat_template              # 19 (qnn adds two matching tests)
+G4=/Users/hherb/.ollama/models/blobs/sha256-e8b6a059ba86947a44ace84d6e5679795bc41862c25c30513142588f0e9dba1d   # gemma4:e4b-it-qat; or: ollama show --modelfile gemma4:e4b-it-qat | awk '/^FROM \//{print $2; exit}'
+PRIMER_LLAMACPP_TEST_GGUF=$G4 PRIMER_LLAMACPP_EXPECT_PREPEND_BOS=false ~/.cargo/bin/cargo test --release -p primer-inference --features llamacpp-metal --test llamacpp_smoke -- --ignored --nocapture 2>&1 | grep -E 'model said|bos decision|test result'   # 2 passed
 
 # === #490 regression checks (on main only after it merges) ===
 ~/.cargo/bin/cargo clean -p llama-cpp-sys-2 && ~/.cargo/bin/cargo clippy -p primer-inference --features llamacpp --all-targets -- -D warnings   # no OpenSSL setting needed
@@ -647,7 +688,8 @@ for spec in "-p primer-speech --features voice-loop,silero,whisper,piper,cpal,su
 
 ## Reporting back
 
+- **This session:** Gemma 4 now works with the local llama.cpp backend. Before, every turn failed while building the prompt, and so did any model file without a chat template. Gemma 4 e4b answers at about 74 tokens per second on this Mac.
+- **Merge order:** #490 and #491 first, then this PR after a rebase (command in item 0).
 - **#490:** the local llama.cpp backend is on the current `llama-cpp-2` release, and the OpenSSL build workaround is gone. Tested with two real 3B models on this Mac: both answer, and the bench ran at about 69 tokens per second.
 - **Also fixed:** starting two local models at the same moment could fail with "backend init failed". It no longer does.
-- **Merge order:** any.
 - **Nothing needed from you** for this one. Item 2b (quiet speech, #488) is still open.
