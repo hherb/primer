@@ -5,7 +5,9 @@ This guide gets the Primer's Phase 0 text REPL running on a RedMagic 11 Pro
 2026-05-26 on a stock device — see "What works, what doesn't" at the end
 for the honest current state, including the load-bearing finding that
 **on-device CPU inference is too slow for conversational use** and the
-phone is dependent on cloud or a future NPU backend.
+phone is dependent on cloud or the NPU backend. (The NPU backend has since
+landed, but it runs from the Tauri-Android APK, not from Termux — see
+"Phase-implication note" below.)
 
 The companion design lives at [docs/superpowers/specs/2026-05-26-redmagic-termux-port-design.md](../superpowers/specs/2026-05-26-redmagic-termux-port-design.md);
 the implementation plan at [docs/superpowers/plans/2026-05-26-redmagic-termux-port.md](../superpowers/plans/2026-05-26-redmagic-termux-port.md).
@@ -53,7 +55,7 @@ maintainers — see "Capturing a session" below).
 cd ~
 git clone https://github.com/hherb/primer.git
 cd primer/src     # NB: the workspace root is src/, not the repo root
-cargo build --bin primer
+cargo build --bin primer --no-default-features
 ```
 
 The build takes a while on first run (lots of dependencies to compile
@@ -61,6 +63,16 @@ from source). `cargo build --bin primer` builds only the dependency
 graph for the `primer` binary — it does NOT build `primer-gui` (Tauri
 desktop), `primer-speech` (the speech feature is off by default), or
 `primer-kb-load` as a binary.
+
+> **Why `--no-default-features`:** since this guide was first validated,
+> hybrid retrieval became default-on: the default build now includes the
+> `embedding` feature (fastembed + ONNX Runtime), whose prebuilt
+> aarch64-android runtime download is still device-unverified (see
+> "Hybrid retrieval" below). `--no-default-features` gives the BM25-only
+> build this guide was validated with, and its `--embedder-backend`
+> default is `none`. Every `cargo run` / `cargo test` below carries the
+> same flag; drop it and cargo rebuilds with the default features.
+> The CI `android-cross-compile` job builds the same way.
 
 > **Empirical surprise:** `cargo test --workspace` did successfully
 > compile `primer-gui` to a test binary in our run, despite Tauri 2.x's
@@ -72,7 +84,7 @@ desktop), `primer-speech` (the speech feature is off by default), or
 ## Smoke 1: stub backend (no network, no API key)
 
 ```bash
-echo "hi" | cargo run --bin primer
+echo "hi" | cargo run --bin primer --no-default-features
 ```
 
 The Primer responds with a canned Socratic line. This confirms the
@@ -85,19 +97,19 @@ to exit if you start an interactive session.
 echo 'ANTHROPIC_API_KEY=sk-ant-...' >> ~/.primer_env
 chmod 600 ~/.primer_env
 cd ~/primer/src
-cargo run --bin primer -- --backend cloud --name TestChild --age 8
+cargo run --bin primer --no-default-features -- --backend cloud --name TestChild --age 8
 ```
 
 This is the load-bearing Phase 0 setup. Sessions persist locally to
 `~/.primer/testchild.db` (slug derived from `--name`). The full
-auto-seeded knowledge base loads at startup:
+auto-seeded knowledge base (91 English passages: the 56 hand-drafted
+`seed_passages.en.jsonl` plus the 35-article `wiki_passages.en.jsonl`)
+loads at startup, in one transaction. The default log level prints
+something like this on stderr:
 
 ```
-INFO primer-kb-load: loading seed corpus … path=…/data/seed/seed_passages.en.jsonl
-INFO primer-kb-load: loaded JSONL into knowledge base inserted=56 skipped=0 sources=56
-INFO primer-kb-load: loading seed corpus … path=…/data/seed/wiki_passages.en.jsonl
-INFO primer-kb-load: loaded JSONL into knowledge base inserted=35 skipped=0 sources=35
-INFO primer: auto-seeded knowledge base for locale en inserted=91 sources=91
+INFO … loading seed corpus into empty knowledge base … files=2
+INFO … loaded JSONL into knowledge base inserted=91 replaced=0 pruned=0 skipped=0 …
 ```
 
 Engagement, concept-extraction, and comprehension classifiers all wire
@@ -109,7 +121,9 @@ Concept extractor: llm:cloud-anthropic:claude-sonnet-4-6
 Comprehension classifier: llm:cloud-anthropic:claude-sonnet-4-6
 ```
 
-Type `quit` to exit. A first-run banner explains the persistence path.
+Type `quit` to exit (or press Ctrl+D or Ctrl+C); every exit closes the
+session cleanly, so its end time and the last exchange's analysis rows
+are saved. A first-run banner explains the persistence path.
 
 ### Resume a prior session
 
@@ -117,7 +131,7 @@ Type `quit` to exit. A first-run banner explains the persistence path.
 sqlite3 ~/.primer/testchild.db \
     'SELECT id FROM sessions ORDER BY started_at DESC LIMIT 1;'
 # Copy the UUID, then:
-cargo run --bin primer -- --backend cloud \
+cargo run --bin primer --no-default-features -- --backend cloud \
     --name TestChild \
     --resume <uuid>
 ```
@@ -133,7 +147,7 @@ cargo run --bin primer -- --backend cloud \
 
 ```bash
 ollama list    # confirm Ollama is up and pick a model
-cargo run --bin primer -- \
+cargo run --bin primer --no-default-features -- \
     --backend ollama --model <model-name> \
     --name TestChild2 --age 8 \
     --ollama-url http://localhost:11434
@@ -156,21 +170,26 @@ on this device.
 
 > **Gotcha (reasoning-mode models):** Models that emit chain-of-thought
 > reasoning (DeepSeek-R1, Gemma "thinking" variants, Qwen QwQ,
-> `medgemma1.5`, etc.) leak their internal reasoning tokens into the
-> visible response — verbatim, child-facing. This is pedagogically the
-> opposite of the Socratic method. The Primer's `OllamaBackend` does not
-> currently strip these markers (`<think>…</think>`, `<unused94>thought`
-> etc. depending on the model). **Use a base instruction-tuned model
-> for now;** proper stream-aware handling is a follow-up issue.
+> `medgemma1.5`, etc.) would leak their internal reasoning into the
+> visible, child-facing response. When this guide was first written the
+> `OllamaBackend` did not strip it; it now does: a streaming
+> `ReasoningFilter` removes `<think>…</think>` (DeepSeek-R1, QwQ, Qwen3)
+> and Gemma 4's `<|channel>…<channel|>` before anything reaches the
+> child. A model with other markers (e.g. `<unused94>thought`) needs
+> them passed explicitly with `--reasoning-marker '<OPEN>' '<CLOSE>'`
+> (repeatable). A model that reasons but gives no visible answer gets a
+> friendly "thinking problem, try again" message.
 
 ## Where your child's data lives
 
 - Per-learner session DB: `~/.primer/<slug>.db` →
   `/data/data/com.termux/files/home/.primer/<slug>.db` on Android.
 - Long-term memory + summaries + FTS5 retrieval index: same DB
-  (storage schema v8 at the time of this writing).
-- Knowledge base: in-memory (`:memory:`) by default; pass
-  `--knowledge-db <path>` to persist.
+  (storage schema v9 at the time of this writing).
+- Knowledge base: in-memory (`:memory:`) by default on the BM25-only
+  build (no embedder); pass `--knowledge-db <path>` to persist. With an
+  embedder wired, the CLI instead keeps a per-model cache under
+  `~/.primer/kb/`.
 
 Per [CLAUDE.md](../../CLAUDE.md) and roadmap principle #3: all learner
 data stays local. Cloud inference is stateless — only per-turn messages
@@ -219,9 +238,9 @@ scp -P 8022 <termux-user>@<phone-ip>:/data/data/com.termux/files/home/storage/sh
 (Termux sets it to a writable per-app temp dir) or just `~/`:
 
 ```bash
-cargo test --workspace --no-fail-fast 2>&1 | tee ~/cargo-test.log
+cargo test --workspace --no-default-features --no-fail-fast 2>&1 | tee ~/cargo-test.log
 # or
-cargo build 2>&1 | tee $TMPDIR/cargo-build.log
+cargo build --bin primer --no-default-features 2>&1 | tee $TMPDIR/cargo-build.log
 ```
 
 ### `error[E0463]: can't find crate for core` during cargo build
@@ -242,8 +261,8 @@ already provides.)
 
 ### `cargo test --workspace` looks hung mid-run
 
-Almost certainly not hung — phone CPUs are slow and there are 850+
-tests across the workspace. In a second Termux tab:
+Almost certainly not hung — phone CPUs are slow and there are well
+over a thousand tests across the workspace. In a second Termux tab:
 
 ```bash
 ls -la ~/cargo-test.log     # mtime updates → progress
@@ -261,13 +280,15 @@ file. See the "Gotcha" callout under "Resume a prior session" above.
 
 ## Hybrid retrieval (`--embedder-backend fastembed`)
 
-❌ **Does not build on Android ARM64** as of 2026-05-27.
+🟡 **The compile blocker is fixed; an on-device build is still unverified.**
+
+As of 2026-05-27 this failed:
 
 ```bash
 cargo build -p primer-cli --features embedding
 ```
 
-fails at the `ort-sys` build script:
+at the `ort-sys` build script:
 
 ```
 error[E0432]: unresolved import `self::internal::dirs::cache_dir`
@@ -287,48 +308,53 @@ note: found an item that was configured out
 Root cause: `ort-sys 2.0.0-rc.10`'s `cache_dir()` helper is gated on
 `target_os` being one of `windows | linux | macos`. There is no
 `target_os = "android"` arm, so the import in `build.rs:26` doesn't
-resolve and the build script fails before any compilation begins.
+resolve and the build script fails before any compilation begins. The
+error only appears when the *host* is Android (Termux); a cross-compile
+from a desktop never hits it.
 
 The workspace pins ORT at `2.0.0-rc.10` because the vendored
-silero / whisper / piper crates require it (see CLAUDE.md). Unblocking
-requires one of:
+silero / whisper / piper (and supertonic) crates require it (see
+CLAUDE.md), so moving past rc.10 is not an option yet. The fix
+(issue #157) is a verbatim vendored copy of rc.10 at
+[src/vendor/ort-sys/](../../src/vendor/ort-sys/) whose only change
+broadens the Linux `cache_dir()` arm to
+`any(target_os = "linux", target_os = "android")`, wired in through
+`[patch.crates-io]` in `src/Cargo.toml`. The Linux XDG logic works
+unchanged on Termux, which sets `$HOME` / `$XDG_CACHE_HOME`. (An upstream
+PR was not an option: pykeio/ort's contributing guide rejects
+AI-assisted PRs, and upstream `main` has already made `cache_dir()`
+unconditional anyway.) A CI step (`scripts/check-ort-sys-android-cfg.sh`)
+guards the patch, because no CI job builds on an Android host.
 
-- **(a)** Upstream PR to `pyke/ort` adding a `target_os = "android"`
-  arm in `ort-sys/src/internal/dirs.rs` (the Linux arm's `XDG_CACHE_HOME`
-  fallback would likely work as-is for Android).
-- **(b)** Bumping ORT past rc.10 in lockstep with the speech vendor
-  patches — non-trivial because three vendored crates rely on the
-  current ort API surface.
-- **(c)** A workspace `[patch.crates-io] ort-sys = { path = … }` that
-  adds the Android arm locally. Cleanest short-term fix if anyone
-  pursues this.
+**Still device-unverified:** whether the `ort-sys` build script can then
+download a prebuilt ONNX Runtime for `aarch64-linux-android` from
+cdn.pyke.io, and whether hybrid retrieval works end to end on the phone.
 
-**Until resolved, the recommended Android setting is
-`--embedder-backend none`** (BM25-only retrieval). This is a graceful
-fallback, not a broken feature — the retrieval-quality benchmark suite
-passes at 100% strict recall on the 91-query English benchmark under
-BM25-only defaults, and `KNOWN_FAILING_QUERIES_HYBRID` is empty
-post-issue-#45 so there are no documented hybrid-only wins to lose.
+**Until that is checked on a device, the recommended Android setting is
+the BM25-only build** (`--no-default-features`, which defaults to
+`--embedder-backend none`). This is a graceful fallback, not a broken
+feature — the retrieval-quality benchmark suite passes at 100% strict
+recall on the 91-query English benchmark under BM25-only defaults.
 
-Follow-up GitHub issue tracking this: [#157](https://github.com/hherb/primer/issues/157).
+Tracking issue: [#157](https://github.com/hherb/primer/issues/157).
 
-## What works, what doesn't (as of 2026-05-27)
+## What works, what doesn't (validated 2026-05-27; rows updated since)
 
 | Feature                                       | Status                                    |
 | --------------------------------------------- | ----------------------------------------- |
-| `cargo build --bin primer` (default features) | ✅ works on Termux                         |
-| `cargo test --workspace` (default features)   | 🟡 runs; full pass tally not captured this session |
+| `cargo build --bin primer` (validated as the then-default BM25-only build; today `--no-default-features`) | ✅ works on Termux |
+| `cargo test --workspace` (then-default features) | 🟡 runs; full pass tally not captured this session |
 | Cloud REPL (`--backend cloud`)                | ✅ works; recommended Phase 0 setup        |
 | On-device Ollama REPL (`--backend ollama`)    | 🟡 functional but ⚠️ **too slow for conversational use at 4B Q4 on CPU** |
-| NPU REPL (`--backend qnn`, `--features qnn`)  | 🟡 wired + host-tested; device-unverified (needs QAIRT + a Genie bundle) — see benchmark section below |
+| NPU REPL (`--backend qnn`, `--features qnn`)  | ❌ not from Termux: the DSP's FastRPC node is SELinux-gated to packaged apps on this ROM. The NPU runs from the Tauri-Android APK instead — see below |
 | Session persistence (`~/.primer/<slug>.db`)   | ✅ works                                   |
 | `--resume <uuid>` flow                        | ✅ works (mind the `--name` gotcha)        |
 | Auto-seeded knowledge base (91 passages)      | ✅ works                                   |
 | Engagement / extractor / comprehension chain  | ✅ wires up; full quality not bench'd here |
-| Hybrid retrieval (`--embedder-backend fastembed`) | ❌ `ort-sys 2.0.0-rc.10` has no Android arm (see section above) |
-| Voice mode (`--speech`)                       | ❌ not validated on Android (Phase 2 work) |
-| GUI (Tauri desktop binary)                    | ❌ not in scope                            |
-| Reasoning-mode models on Ollama               | ❌ leak `<think>` / `<unused>` tokens into response |
+| Hybrid retrieval (`--embedder-backend fastembed`) | 🟡 `ort-sys` compile blocker fixed by a vendored patch; on-device build unverified (see section above) |
+| Voice mode (`--speech`)                       | ❌ not validated on Termux. On-device voice ships in the APK instead (`android-native`, Android's own recognizer + TTS) |
+| GUI                                           | ❌ not under Termux; the GUI runs on the phone as a Tauri-Android APK ([android-build-quickstart.md](android-build-quickstart.md)) |
+| Reasoning-mode models on Ollama               | ✅ `<think>` and Gemma 4 markers stripped; other markers via `--reasoning-marker` |
 
 ## Phase-implication note
 
@@ -337,8 +363,12 @@ asks whether a current consumer phone can deliver acceptable Socratic
 dialogue latency. The empirical answer from this validation:
 
 - **CPU-only on Snapdragon 8 Elite:** no — even 4B Q4 is too slow.
-- **NPU-accelerated (QNN, Phase 1.2):** untested but the entire point
-  of the Hexagon NPU is to make this work.
+- **NPU-accelerated (QNN, Phase 1.2):** yes — since this guide was
+  written, the Primer's own `QnnBackend` runs multi-turn Socratic
+  conversations on the Hexagon NPU from the Tauri-Android APK. Measured
+  2026-06-15 (Qwen3-4B, 2048-token context, 20 queries): decode 25.7
+  tok/s mean (min 25.0), TTFT p50 ≈ 0.78 s / p95 ≈ 2.6 s, peak ~52 °C —
+  all within the Phase 1.2 targets. See ROADMAP Phase 1.2.
 - **Cloud backend on the phone over WiFi:** yes — fully usable today.
 
 This sharpens the priority of ROADMAP Phase 1.2 (`QnnBackend`) relative
@@ -348,6 +378,16 @@ is still valuable as a portable fallback, but the standalone-phone
 product story flows through Phase 1.2.
 
 ## Run the QNN benchmark (Phase 1.2)
+
+> **Does not reach the NPU on the RedMagic's ROM.** The Hexagon DSP's
+> FastRPC node is SELinux-gated to packaged apps, so a sideloaded or Termux
+> binary (this example, or `primer --backend qnn`) is denied. The
+> measured numbers above come from inside the APK instead:
+> `QnnBackend::generate_stream` appends one JSONL line per turn (TTFT,
+> decode tok/s) to `<app_data>/.primer/qnn_metrics.jsonl` (read with
+> `run-as cat`). Recording is opt-in via the GUI's Settings → Diagnostics
+> and off by default. The example below stays useful on a device or ROM
+> that lets a shell process reach the DSP.
 
 The `qnn_bench` example is the **device throughput + thermal test** for the
 NPU backend. It loops a corpus of Socratic dialogue-continuation prompts
@@ -377,6 +417,10 @@ smaller model. The process **exits non-zero if any target fails**, so it
 can gate a device-side script. `/tmp` is not writable under Termux — write
 the CSV under `~/storage/shared/` or `$TMPDIR`.
 
-The pure aggregation logic (percentiles, pass/fail, thermal parsing) is
-host-tested via `cargo test -p primer-inference --features qnn`; only the
-backend round-trip and the sysfs reads are device-only.
+The pure aggregation logic (percentiles, pass/fail, thermal parsing) lives
+in the always-compiled `primer-inference::bench` module and is host-tested
+by the default `cargo test -p primer-inference`; only the backend
+round-trip and the sysfs reads are device-only. A sibling
+`llamacpp_bench` example (`--features llamacpp`) measures a GGUF model on
+the CPU the same way; it only gates pass/fail when you pass the target
+flags.

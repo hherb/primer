@@ -108,9 +108,10 @@ whisper = ["dep:whisper-cpp-plus"]
 piper = ["dep:piper-rs", "dep:serde_json"]
 # Supertonic TTS gate. Enables the `supertonic` module which implements
 # `TextToSpeech` + `StreamingTextToSpeech` over the vendored library
-# (`src/vendor/supertonic-rs/`). Asset auto-download, voice-loop wiring,
-# and CLI/GUI flags arrive in later stages of issue #170; today this
-# gates the trait impls and the `tts_supertonic_hello` smoke example.
+# (`src/vendor/supertonic-rs/`). Gates the trait impls, the
+# `tts_supertonic_hello` smoke example and the `TtsBackend::Supertonic`
+# arm of `voice_loop::selectors::build_tts` (CLI `--tts supertonic`, GUI
+# Settings → Speech; GUI asset auto-download landed in #170 stage D).
 supertonic = ["dep:supertonic-tts"]
 cpal = ["dep:cpal", "dep:ringbuf", "dep:rubato"]
 # Shared voice loop state machine (LISTEN → LATENT_THINK → SPEAK → LISTEN).

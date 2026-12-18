@@ -73,13 +73,13 @@
 <section class="section">
   <h2>What works today</h2>
   <div class="prose">
-    <p>This is running software, demonstrable end-to-end on a developer laptop and (text mode) on an Android phone:</p>
+    <p>This is running software, demonstrable end-to-end on a developer laptop and on an Android phone:</p>
     <ul>
       <li><strong>Streaming Socratic conversation</strong> with session persistence, resume, and long-term memory that spans hours of dialogue without losing the thread.</li>
       <li><strong>A live learner model</strong> — an engagement classifier, a concept extractor, and a comprehension assessor run quietly behind every exchange, recording what the child encountered and how deeply they understood it.</li>
       <li><strong>Spaced-repetition vocabulary</strong> woven passively into conversation at expanding intervals — no drilling, no quizzes.</li>
       <li><strong>A curated children's knowledge base</strong> — hand-drafted passages plus licensed children's-encyclopedia layers in English and German, searched with hybrid lexical + semantic retrieval, with full source attribution.</li>
-      <li><strong>A complete offline voice loop</strong> — voice activity detection, on-device transcription, generation, and natural speech synthesis, with strict turn-taking: the Primer never speaks over the child, and never lets itself be trained to interrupt.</li>
+      <li><strong>A complete offline voice loop</strong> — voice activity detection, on-device transcription, generation, and natural speech synthesis, with strict turn-taking: the Primer never speaks over the child, and never lets itself be trained to interrupt. It starts speaking as soon as the first sentence of its reply is ready, and background noise is filtered out before it can turn into words the child never said.</li>
       <li><strong>A desktop app and CLI</strong> — including a developer-facing view of every pedagogical decision the engine makes, per turn.</li>
       <li><strong>Multilingual prompt packs</strong> — English and German production-ready, Hindi in preview; the architecture keeps every user-facing string out of the code so new languages are data, not development.</li>
       <li><strong>Safety plumbing</strong> — chain-of-thought from reasoning models is stripped before it can reach a child, and inference failures degrade to friendly, age-appropriate messages.</li>
@@ -92,7 +92,7 @@
   <div class="prose">
     <ul>
       <li><strong>macOS and Linux</strong> — full experience: desktop app, CLI, and voice loop (with native Apple speech engines on macOS).</li>
-      <li><strong>Android (Snapdragon 8 Elite)</strong> — text conversation validated on-device May&nbsp;2026; the neural-processor inference pipeline validated June&nbsp;2026 at ~9.4 tokens/s, ~190&nbsp;ms to first token, 57&nbsp;°C peak — comfortably inside thermal limits.</li>
+      <li><strong>Android (Snapdragon 8 Elite)</strong> — text conversation validated on-device May&nbsp;2026; the Primer's own app holds a full multi-turn conversation on the phone's neural processor at ~25.7&nbsp;tokens/s with the first token in under a second (June&nbsp;2026); and a first fully offline voice turn — the phone's own speech recogniser and voice, the reply generated on the neural processor — ran in airplane mode in June&nbsp;2026 (a proof of concept; longer test runs are still ahead).</li>
     </ul>
     <p>The path to a dedicated, child-friendly device — the Primer as an object a child holds, not an app on a parent's laptop — runs through this phone-class silicon. See the <a href="roadmap.html">roadmap</a>.</p>
   </div>

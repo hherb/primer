@@ -39,7 +39,7 @@ All `cargo` commands run from `src/` — the workspace root is `src/Cargo.toml`,
 2. Author the prompt pack TOML       (the load-bearing creative work)
 3. Add the Locale enum variant       (~20 lines of Rust)
 4. Add inference-error translations  (one match arm in render_inference_error)
-5. Add the prompt-pack dispatch      (one match arm + include_str! in prompt_pack.rs)
+5. Add the prompt-pack dispatch      (one match arm + include_str! in prompt_pack/loader.rs)
 6. (Optional) Add KB seed passages   (Wikipedia-shaped ingest or hand-drafted JSONL)
 7. (Optional) Add retrieval benchmark + sweep tests
 8. (Optional) Map default voice + STT assets
@@ -294,9 +294,9 @@ Add a test mirroring `german_rate_limited_singular_vs_plural` and `german_other_
 
 ## 5. Wire the prompt-pack dispatch
 
-Open [`src/crates/primer-pedagogy/src/prompt_pack.rs`](../../src/crates/primer-pedagogy/src/prompt_pack.rs) and:
+Open [`src/crates/primer-pedagogy/src/prompt_pack/loader.rs`](../../src/crates/primer-pedagogy/src/prompt_pack/loader.rs) and:
 
-1. Add `const ES_TOML: &str = include_str!("../prompts/es.toml");` next to the existing two.
+1. Add `const ES_TOML: &str = include_str!("../../prompts/es.toml");` next to the existing ones.
 2. Add a match arm to `embedded_pack`.
 3. Add a `static ES_PACK: OnceLock<Arc<dyn PromptPack>> = OnceLock::new();` and the matching `load_cached` arm.
 
@@ -341,11 +341,11 @@ Without a benchmark, you can't claim retrieval quality. With one, the workspace'
 
 The pattern (German is the worked example):
 
-1. **`src/tests/common/<lang>.rs`** — define `QUERIES_<LANG>: &[BenchmarkQuery]` with 20+ child-style queries and 15+ strict canonical-id mappings to your seed passages. Include sanity tests asserting ≥20 queries, ≥15 strict mappings, ≥3 per cluster, and that every `canonical_id` exists in the shipped corpus.
+1. **`src/crates/primer-kb-load/tests/common/<lang>.rs`** — define `QUERIES_<LANG>: &[BenchmarkQuery]` with 20+ child-style queries and 15+ strict canonical-id mappings to your seed passages. Include sanity tests asserting ≥20 queries, ≥15 strict mappings, ≥3 per cluster, and that every `canonical_id` exists in the shipped corpus.
 2. **`src/tests/retrieval_quality_<lang>.rs`** — BM25-only regression test against today's production defaults. Use `KNOWN_FAILING_QUERIES_<LANG>` to explicitly exclude paraphrases the BM25 leg can't handle; each entry documents why.
 3. **`src/tests/retrieval_quality_hybrid_<lang>.rs`** — structural `StubEmbedder` sanity check (always built) + real-`fastembed` recall floor under `--features fastembed`.
-4. **`src/tests/retrieval_sweep_<lang>.rs`** — 24-cell BM25 diagnostic sweep (the harness in [`tests/common/sweep.rs`](../../src/tests/common/sweep.rs) does the work — just hand it a `Bm25SweepConfig`).
-5. **`src/tests/retrieval_sweep_hybrid_<lang>.rs`** — 54-cell hybrid diagnostic sweep.
+4. **`src/crates/primer-kb-load/tests/retrieval_sweep_<lang>.rs`** — 24-cell BM25 diagnostic sweep (the harness in [`tests/common/sweep/`](../../src/crates/primer-kb-load/tests/common/sweep/) does the work — just hand it a `Bm25SweepConfig`).
+5. **`src/crates/primer-kb-load/tests/retrieval_sweep_hybrid_<lang>.rs`** — 54-cell hybrid diagnostic sweep.
 
 Run the sweeps with `--ignored --nocapture` to discover the best defaults for your corpus. Document any genuine BM25-vs-hybrid corpus-coverage gap (rare cases where the dense leg can't bridge a paraphrase gap) in `KNOWN_FAILING_QUERIES_<LANG>_HYBRID` with a one-line rationale per entry.
 
@@ -353,7 +353,7 @@ Run the sweeps with `--ignored --nocapture` to discover the best defaults for yo
 
 ## 8. (Optional) Voice assets mapping
 
-Open [`src/crates/primer-speech/src/voice_loop/locale_defaults.rs`](../../src/crates/primer-speech/src/voice_loop/) and map your locale to:
+Open [`src/crates/primer-speech/src/locale_defaults.rs`](../../src/crates/primer-speech/src/locale_defaults.rs) and map your locale to:
 
 - A **Piper voice model id** (e.g. `es_ES-mls_9972-low`). Find one at [rhasspy/piper-voices on Hugging Face](https://huggingface.co/rhasspy/piper-voices/tree/main). Prefer a clear, child-friendly voice — the Primer is gentle and patient; avoid newscaster or robotic voices.
 - A **Whisper model size**. `small.en` for English; `small` (multilingual) for everything else. Bigger models are slower and offer marginal accuracy gains for child speech.
@@ -362,7 +362,14 @@ Build with `--features primer-cli/speech` (CLI) or `--features primer-gui/speech
 
 **`espeak-ng` must be installed system-wide** for Piper to produce phonemes. macOS: `brew install espeak-ng`. Debian/Ubuntu: `apt install espeak-ng-data`. This is a build-system gotcha worth calling out in your locale's status page if your language has known phoneme-coverage issues.
 
-**Whisper transcription language is set from the locale's `pack_id`** (ISO-639-1). If your `pack_id` is not exactly the ISO-639-1 code Whisper expects, the multilingual model will fall back to English transcription. The pin is in `primer-speech/src/whisper/tests.rs::pack_id_is_iso_639_1_for_whisper`.
+**Whisper transcription language is set from the locale's `pack_id`** (ISO-639-1). If your `pack_id` is not exactly the ISO-639-1 code Whisper expects, the multilingual model will fall back to English transcription. The pin is `whisper::tests::pack_id_is_iso_639_1_for_whisper` in `primer-speech/src/whisper.rs`.
+
+Two small per-locale phrase lists live in the voice loop and fall back to English when your locale has none:
+
+- **Silence phrases** in [`voice_loop/noise_transcript.rs`](../../src/crates/primer-speech/src/voice_loop/noise_transcript.rs) — the stock phrases Whisper invents on silence in your language (English "Thank you.", German "Das war's."), dropped before they become a child turn. Record a few seconds of room noise and see what the multilingual model returns.
+- **Quit phrases** in [`voice_loop/quit_detect.rs`](../../src/crates/primer-speech/src/voice_loop/quit_detect.rs) — what a child says to end a voice session ("goodbye", German "tschüss").
+
+Also add **BM25 stopwords** at [`src/crates/primer-core/stopwords/<pack_id>.txt`](../../src/crates/primer-core/stopwords/) (lowercase, punctuation stripped; an empty file is a valid no-op): they keep small talk from pulling in unrelated passages on the BM25-only path. Leave out negations and question words that carry meaning ("not", "how").
 
 ---
 
@@ -419,7 +426,7 @@ Before opening a PR:
 - [ ] Prompt pack at `src/crates/primer-pedagogy/prompts/<pack_id>.toml` validates (no startup panic).
 - [ ] `Locale::<NewLang>` added with `pack_id`, `name`, `bcp47`, `from_pack_id`, `ALL`. Tests added.
 - [ ] `render_inference_error` covers all six `InferenceError` variants, with singular-vs-plural handled and no `Other`-inner-string leak. Tests added.
-- [ ] `prompt_pack.rs` dispatch (`EN_TOML`/`DE_TOML`-style include + `embedded_pack` arm + `load_cached` cache slot) wired.
+- [ ] `prompt_pack/loader.rs` dispatch (`EN_TOML`/`DE_TOML`-style include + `embedded_pack` arm + `load_cached` cache slot) wired.
 - [ ] `cargo build --workspace`, `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `cargo fmt --check` all clean.
 - [ ] Smoke test with `--language <pack_id>` against at least one real local model — language adheres, register is right, Socratic pivot fires on factual questions.
 - [ ] `docs/localisation/<pack_id>/README.md` documents the locale.

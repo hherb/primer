@@ -53,7 +53,7 @@ Key load-bearing pieces other locales must adapt rather than translate:
 - **Production defaults:**
   - BM25-only: `KB_FINAL_TOP_K = 5`, `KB_BM25_ONLY_MIN_SCORE = 0.5`
   - Hybrid: `KB_BM25_TOP_K = 30`, `KB_VECTOR_TOP_K = 30`, `KB_FINAL_TOP_K = 5`, `RRF_K = 60`
-- **Sweep tests:** [`tests/retrieval_sweep.rs`](../../../src/tests/retrieval_sweep.rs) (24-cell BM25) and [`tests/retrieval_sweep_hybrid.rs`](../../../src/tests/retrieval_sweep_hybrid.rs) (54-cell hybrid, under `--features fastembed`).
+- **Sweep tests:** [`tests/retrieval_sweep.rs`](../../../src/crates/primer-kb-load/tests/retrieval_sweep.rs) (24-cell BM25) and [`tests/retrieval_sweep_hybrid.rs`](../../../src/crates/primer-kb-load/tests/retrieval_sweep_hybrid.rs) (54-cell hybrid, under `--features fastembed`).
 
 ## Voice
 

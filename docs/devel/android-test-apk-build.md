@@ -9,7 +9,9 @@ slower Tauri-Android build is attempted.
 
 ## Environment prerequisites
 
-- `cargo-tauri` 2.11.1
+- `cargo-tauri` 2.13 (`cargo install tauri-cli --version 2.13.1 --locked`,
+  matching the `tauri` 2.13.1 crate in `src/Cargo.lock`; an older 2.11.1 CLI
+  still builds against the 2.13.1 crate)
 - Android NDK **r29** at `/opt/homebrew/share/android-ndk`
 - Android SDK at `~/Library/Android/sdk` (`ANDROID_HOME`)
 - **JDK 21**
@@ -17,8 +19,9 @@ slower Tauri-Android build is attempted.
 
 See [docs/devel/android-build-quickstart.md](android-build-quickstart.md) for
 the fuller environment setup (NDK discovery symlink, `JAVA_HOME` pinning,
-etc.) — those details are shared across all Android build flavours and are
-not repeated here.
+the Gradle 9.9.2 / AGP 9.5.2 / Kotlin plugin 2.2.10 project settings, and the
+stale-generated-files gotcha after a Tauri bump) — those details are shared
+across all Android build flavours and are not repeated here.
 
 ## Step 1: host-verify the feature set compiles
 
@@ -74,7 +77,8 @@ artifacts are bundled and the app logs `--embedder-backend none` behaviour
 
 With no `gen/android/keystore.properties` present, the `release` build produces
 an **unsigned** APK (the signing config no-ops to `null`) — useful for a
-compile check; a distributable build needs the keystore (see Task 6).
+compile check; a distributable build needs the keystore (see Task 3 and Task 6 of the
+[test-APK plan](../superpowers/plans/2026-07-01-android-generic-api-test-apk.md)).
 
 ## Verified build (2026-07-01, macOS arm64 host)
 
@@ -105,5 +109,9 @@ the current corpus rather than the stale first-install copy.
 
 ## Next step
 
-See Task 6's on-device smoke checklist for installing and exercising the
-built (signed) APK on a physical device.
+See Task 6's on-device smoke checklist in the
+[test-APK plan](../superpowers/plans/2026-07-01-android-generic-api-test-apk.md)
+for installing and exercising the built (signed) APK on a physical device.
+The 2026-07-01 verification above predates the move to Tauri 2.13.1 and
+AGP 9.5.2 (issue #445); the `android-native` APK has not been re-verified
+on a device under the new toolchain.

@@ -146,8 +146,8 @@ pub fn resolve_packaged_seed_dir(exe_path: &Path) -> Option<PathBuf> {
 }
 
 /// If we can resolve a packaged seed dir from the current executable,
-/// set `PRIMER_SEED_DIR` so the engine's `auto_seed_if_empty` picks
-/// it up. Safe to call when not in a `.app` — no env mutation happens
+/// set `PRIMER_SEED_DIR` so the engine's seed discovery
+/// (`primer_kb_load::discover_seed_files`) picks it up. Safe to call when not in a `.app` — no env mutation happens
 /// in that case.
 pub fn set_packaged_seed_dir_if_present() {
     let Ok(exe) = std::env::current_exe() else {
@@ -341,7 +341,8 @@ pub fn set_adsp_library_path_if_present() {
 
 /// If a staged seed corpus exists under [`mobile_seed_dir`], point
 /// `PRIMER_SEED_DIR` at the directory that actually holds the `*.jsonl`
-/// files so the engine's `auto_seed_if_empty` discovers them. No-op (with
+/// files so the engine's seed discovery
+/// (`primer_kb_load::discover_seed_files`) finds them. No-op (with
 /// a one-line warning) when nothing is staged — the knowledge base then
 /// starts empty and retrieval gracefully returns no passages, exactly as
 /// on a desktop run with no seed files.
