@@ -1,7 +1,7 @@
 # Primer — Next Session Brief
 
 **Audience:** future Claude Code session continuing work on this repo.
-**Last updated:** 2026-12-17 (UTC), second session of the day: one PR is open, #488 (Whisper no longer invents sentences on noise, #486).
+**Last updated:** 2026-12-17 (UTC), second session of the day: one code PR is open, #488 (Whisper no longer invents sentences on noise, #486).
 
 **Open at close:** #488 (`fix/486-whisper-noise-sentences`) and the docs PR with this brief (`docs/next-session-2026-12-17b`). They touch different files and **merge in any order**. No new issue.
 
@@ -190,14 +190,14 @@ Commands are in the resume block.
 
 ### From #467 / #468 (merged)
 - **#467: a piped run without `quit` now exits later.** The close waits for the pending analysis calls, up to 10 s with the default timeouts.
-- **#467: Ctrl+C is not covered** (#470). The CLI has no signal handler, so Ctrl+C kills the process without a close in both modes.
+- **#467: Ctrl+C is not covered** (#470). The CLI has no signal handler, so Ctrl+C kills the process without a close in both modes. *Superseded by #475: Ctrl+C now closes the session in both modes.*
 - **#467: nobody has run `--speech` with a microphone.** The voice path's new code is the close after the loop returns.
 - **#467: a stdin read error now closes the session** before the error is returned.
 - **#467: at end of input the REPL prints no farewell line.** Only a quit word prints it.
 - **#467: `speech_loop::run` is now `pub(crate)`** and takes a third argument.
-- **#468: one streak for all three kinds of save.** A save that fails for one table only is masked by the others' successes (there is a `shortcut:` comment on the field).
+- **#468: one streak for all three kinds of save.** A save that fails for one table only is masked by the others' successes (there is a `shortcut:` comment on the field). *Superseded by #474: one streak per kind of save (session, learner, analysis).*
 - **#468: the notice can show after the second reply.** An exchange with concepts makes two or three analysis saves, so an unwritable store reaches the threshold faster than a failing subsystem does. The count is read straight after a reply, when that turn's saves are normally still to come.
-- **#468: the notice names only the analysis records.** The conversation and the learner model are not being saved either when the database is unwritable (#469).
+- **#468: the notice names only the analysis records.** The conversation and the learner model are not being saved either when the database is unwritable (#469). *Superseded by #474: the notice now names `SessionStorage` and covers all three.*
 - **#468: no concepts, no notice** (#472). An exchange without concepts counts as one refused save and one good one, so the streak never reaches 3. That covers the stub backend, a failing extractor and plain small talk.
 - **#468: the streak lives in the `DialogueManager`,** so it restarts with every session build, resume included.
 - **#468: `Subsystem` has a fourth variant.** An exhaustive `match` on it outside this repo stops compiling; in the repo only `subsystem_failure_notice` matches on it.
@@ -551,7 +551,7 @@ PRIMER_WHISPER_MODEL_MULTILINGUAL=~/.cache/primer/models/whisper/ggml-small.bin 
 ~/.cargo/bin/cargo test -p primer-speech --features macos-native --lib macos::stt                        # #485: 2 tests
 (cd $S && say -v Samantha -o a.aiff "The sky is blue." && say -v Samantha -o b.aiff "My favourite animal is a giraffe because it has a very long neck." && for f in a b; do afconvert -f WAVE -d LEI16@16000 -c 1 $f.aiff $f.wav; done)
 PRIMER_WHISPER_MODEL=~/.cache/primer/models/whisper/ggml-small.en.bin PRIMER_WHISPER_AUDIO_A=$S/a.wav PRIMER_WHISPER_AUDIO_B=$S/b.wav \
-  ~/.cargo/bin/cargo test -p primer-speech --features whisper --test whisper_stream_reuse -- --include-ignored   # #485: 12 tests (13 with PRIMER_WHISPER_MODEL_MULTILINGUAL set)
+  ~/.cargo/bin/cargo test -p primer-speech --features whisper --test whisper_stream_reuse -- --include-ignored   # 13 tests after #488 (12 on main before it); the #486 test no-ops without PRIMER_WHISPER_MODEL_MULTILINGUAL
 
 # === #480-#482 regression checks ===
 ~/.cargo/bin/cargo test -p primer-pedagogy --lib dropped_turn_tests                                      # #480: 3 tests
