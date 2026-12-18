@@ -1,19 +1,27 @@
 //! Jinja2 chat-template renderer.
 //!
 //! Wraps [`minijinja`] to turn a [`primer_core::inference::Prompt`] into
-//! the single rendered string the Genie API takes. Phase 1.2 design §4:
+//! a single rendered prompt string. Two backends use it: QNN (Genie takes
+//! only a rendered string) and llama.cpp, for templates its built-in
+//! engine does not know (Gemma 4) or GGUFs with no template.
+//!
+//! Hugging Face templates call Python methods (`.get`, `.split`,
+//! `.strip`, `.startswith`), read `bos_token` / `eos_token` and call
+//! `raise_exception`; the environment provides all three. Phase 1.2
+//! design §4 (QNN):
 //!
 //! > Genie's `GenieDialog_query` accepts a single rendered prompt string —
 //! > there is no message-list API. The Primer's `Prompt { system, messages }`
 //! > shape must be flattened to the chat template the exported model
 //! > expects.
 //!
-//! The template is loaded from `primer-meta.json::chat_template` at
-//! backend startup; rendering happens per `generate_stream` call.
+//! For QNN the template is loaded from `primer-meta.json::chat_template`
+//! at backend startup; for llama.cpp from the GGUF's
+//! `tokenizer.chat_template`. Rendering happens per `generate_stream` call.
 
 use std::sync::Arc;
 
-use minijinja::{Environment, context};
+use minijinja::{Environment, Error, ErrorKind, context};
 use primer_core::inference::{Prompt, Role};
 use serde::Serialize;
 use thiserror::Error;
@@ -27,11 +35,16 @@ const CHAT_TEMPLATE_NAME: &str = "chat";
 ///
 /// Construction parses the template string once; [`Self::render`] is
 /// cheap. The compiled [`Environment`] is held via `Arc` so the
-/// `ChatTemplate` is cheap to clone, which keeps the [`super::backend::QnnBackend`]
+/// `ChatTemplate` is cheap to clone, which keeps the `QnnBackend`
 /// struct cheap to share through `Arc`.
 #[derive(Clone)]
 pub struct ChatTemplate {
     env: Arc<Environment<'static>>,
+    /// Text of the model's BOS / EOS tokens, exposed to the template as
+    /// `bos_token` / `eos_token`. Empty unless set by
+    /// [`Self::with_special_tokens`].
+    bos_token: String,
+    eos_token: String,
 }
 
 impl std::fmt::Debug for ChatTemplate {
@@ -51,9 +64,37 @@ impl ChatTemplate {
     /// primer-meta.json" hint.
     pub fn compile(template_str: &str) -> Result<Self, TemplateError> {
         let mut env = Environment::new();
+        env.set_unknown_method_callback(minijinja_contrib::pycompat::unknown_method_callback);
+        env.add_function("raise_exception", raise_exception);
         env.add_template_owned(CHAT_TEMPLATE_NAME, template_str.to_string())
             .map_err(|source| TemplateError::Compile { source })?;
-        Ok(Self { env: Arc::new(env) })
+        Ok(Self {
+            env: Arc::new(env),
+            bos_token: String::new(),
+            eos_token: String::new(),
+        })
+    }
+
+    /// Compile `template_str`, or `fallback` when it is absent or fails to
+    /// compile (logged at `warn`). Panics if `fallback` itself does not
+    /// compile: it is a constant, and its tests pin that it does.
+    pub fn compile_or_fallback(template_str: Option<&str>, fallback: &str) -> Self {
+        if let Some(src) = template_str {
+            match Self::compile(src) {
+                Ok(t) => return t,
+                Err(e) => {
+                    tracing::warn!("model chat template does not compile, using a generic one: {e}")
+                }
+            }
+        }
+        Self::compile(fallback).expect("fallback chat template compiles")
+    }
+
+    /// Set the text the template sees as `bos_token` / `eos_token`.
+    pub fn with_special_tokens(mut self, bos: &str, eos: &str) -> Self {
+        self.bos_token = bos.to_string();
+        self.eos_token = eos.to_string();
+        self
     }
 
     /// Render the prompt into a single string, suitable for handing to
@@ -69,9 +110,17 @@ impl ChatTemplate {
         tmpl.render(context! {
             messages => messages,
             add_generation_prompt => true,
+            bos_token => &self.bos_token,
+            eos_token => &self.eos_token,
         })
         .map_err(|source| TemplateError::Render { source })
     }
+}
+
+/// The `raise_exception(msg)` function Hugging Face templates call to
+/// reject a conversation shape they do not support.
+fn raise_exception(msg: String) -> Result<String, Error> {
+    Err(Error::new(ErrorKind::InvalidOperation, msg))
 }
 
 /// Pure helper: turn a [`Prompt`] into the flat `[{role, content}]`
@@ -332,17 +381,79 @@ mod tests {
         assert!(matches!(err, TemplateError::Compile { .. }), "got {err:?}");
     }
 
+    #[cfg(feature = "qnn")]
     #[test]
     fn fallback_template_from_meta_renders_chatml_shape() {
         // The `FALLBACK_CHAT_TEMPLATE` const exposed by `qnn::meta` is what
         // load-or-fallback substitutes when `primer-meta.json` is absent.
         // Pin that it actually compiles and renders sensibly — a syntax
         // typo in the fallback would silently brick every meta-less bundle.
-        use super::super::meta::FALLBACK_CHAT_TEMPLATE;
+        use crate::qnn::meta::FALLBACK_CHAT_TEMPLATE;
         let tmpl = ChatTemplate::compile(FALLBACK_CHAT_TEMPLATE).unwrap();
         let rendered = tmpl.render(&helpful_prompt()).unwrap();
         assert!(rendered.contains("<|im_start|>system"));
         assert!(rendered.contains("<|im_start|>user"));
         assert!(rendered.trim_end().ends_with("<|im_start|>assistant"));
+    }
+
+    /// Hugging Face templates call Python methods on maps and strings
+    /// (Gemma 4: `message.get('reasoning')`, `.split(...)`); without the
+    /// pycompat callback minijinja rejects them as unknown methods.
+    #[test]
+    fn renders_python_method_calls_used_by_hugging_face_templates() {
+        let tmpl = ChatTemplate::compile(
+            "{% for m in messages %}{{ m.get('role') }}:{{ m.content.split(' ')[0] }}|{% endfor %}",
+        )
+        .unwrap();
+        assert_eq!(
+            tmpl.render(&helpful_prompt()).unwrap(),
+            "system:You|user:Why|"
+        );
+    }
+
+    #[test]
+    fn renders_the_special_tokens_it_was_given() {
+        let tmpl = ChatTemplate::compile("{{ bos_token }}x{{ eos_token }}")
+            .unwrap()
+            .with_special_tokens("<bos>", "<eos>");
+        assert_eq!(tmpl.render(&helpful_prompt()).unwrap(), "<bos>x<eos>");
+    }
+
+    #[test]
+    fn special_tokens_default_to_empty() {
+        let tmpl = ChatTemplate::compile("{{ bos_token }}x{{ eos_token }}").unwrap();
+        assert_eq!(tmpl.render(&helpful_prompt()).unwrap(), "x");
+    }
+
+    #[test]
+    fn raise_exception_fails_the_render() {
+        let tmpl = ChatTemplate::compile("{{ raise_exception('no system role') }}").unwrap();
+        let err = tmpl.render(&helpful_prompt()).unwrap_err();
+        assert!(matches!(err, TemplateError::Render { .. }), "got {err:?}");
+        assert!(err.to_string().contains("no system role"), "{err}");
+    }
+
+    #[test]
+    fn compile_or_fallback_uses_the_model_template_when_it_compiles() {
+        let tmpl = ChatTemplate::compile_or_fallback(Some("model"), "fallback");
+        assert_eq!(tmpl.render(&helpful_prompt()).unwrap(), "model");
+    }
+
+    #[test]
+    fn compile_or_fallback_uses_the_fallback_when_absent_or_malformed() {
+        for src in [None, Some("{% for m in messages %}")] {
+            let tmpl = ChatTemplate::compile_or_fallback(src, "fallback");
+            assert_eq!(
+                tmpl.render(&helpful_prompt()).unwrap(),
+                "fallback",
+                "{src:?}"
+            );
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "fallback chat template")]
+    fn compile_or_fallback_panics_on_a_malformed_fallback() {
+        ChatTemplate::compile_or_fallback(None, "{% for m in messages %}");
     }
 }

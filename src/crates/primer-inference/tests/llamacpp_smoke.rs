@@ -60,10 +60,11 @@ async fn generates_nonempty_response() {
 ///   * Llama 3.2 (no metadata, no literal BOS) → expect `true` (default leg).
 ///   * Qwen3 (`add_bos_token=false` metadata) → expect `false` (metadata leg
 ///     correctly suppresses the BOS).
-/// The literal-`<bos>`-in-template leg (`prepend_bos == false` via
-/// `template_embeds_bos`) is NOT reachable with any tested real model —
-/// llama.cpp strips the literal BOS from the render for both Gemma and
-/// Llama 3 — so it is covered only by the host unit tests in `params.rs`.
+///   * Gemma 4 (Ollama's `gemma4:e4b-it-qat` blob) → expect `false`.
+///     llama.cpp's built-in engine does not know its template, so the
+///     Jinja fallback renders it, and `{{ bos_token }}` becomes a literal
+///     `<bos>`: the literal-`<bos>`-in-template leg (`template_embeds_bos`)
+///     skips the prepend, and tokenizing the `<bos>` gives the one BOS.
 /// Absent the env var the test only prints (a pure inspection run).
 #[tokio::test]
 #[ignore = "requires PRIMER_LLAMACPP_TEST_GGUF + a C++ toolchain + GPU"]
@@ -98,7 +99,8 @@ async fn reports_per_model_bos_decision() {
             "prepend_bos mismatch: a Qwen3 GGUF (add_bos_token=false) suppresses \
              the BOS (expect false); Gemma 2 / Llama 3 add exactly one BOS via \
              the metadata/default leg (expect true) because llama.cpp's \
-             apply_chat_template does not surface a literal BOS in the render"
+             apply_chat_template does not surface a literal BOS in the render; \
+             Gemma 4's Jinja render starts with a literal <bos> (expect false)"
         );
     }
 }

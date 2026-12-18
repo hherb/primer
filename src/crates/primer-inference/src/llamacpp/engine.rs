@@ -53,12 +53,13 @@ mod real {
     use llama_cpp_2::model::{LlamaChatMessage, LlamaChatTemplate, LlamaModel};
     use llama_cpp_2::sampling::LlamaSampler;
     use primer_core::error::{PrimerError, Result};
-    use primer_core::inference::{GenerationParams, Prompt, Role};
+    use primer_core::inference::{GenerationParams, Prompt};
     use tokio::sync::Mutex;
 
+    use crate::chat_template::{ChatTemplate, flatten_messages};
     use crate::llamacpp::params::{
-        BosDecision, bos_decision, parse_add_bos_metadata, resolve_n_ctx, sampler_spec,
-        should_prepend_bos, validate_gguf_path, visible_prefix_before_stop,
+        BosDecision, GENERIC_CHAT_TEMPLATE, bos_decision, parse_add_bos_metadata, resolve_n_ctx,
+        sampler_spec, should_prepend_bos, validate_gguf_path, visible_prefix_before_stop,
     };
 
     /// GGUF metadata key carrying the tokenizer's `add_bos_token` flag.
@@ -82,14 +83,17 @@ mod real {
             })
     }
 
-    /// Minimal fallback chat template for GGUFs that embed none.
-    const GENERIC_CHAT_TEMPLATE: &str = "{% for m in messages %}{% if m.role == 'system' %}{{ m.content }}\n{% elif m.role == 'user' %}User: {{ m.content }}\n{% else %}Assistant: {{ m.content }}\n{% endif %}{% endfor %}Assistant:";
-
     /// Real llama-cpp-2-backed engine.
     pub struct RealLlamaEngine {
         model_id: String,
         model: std::sync::Arc<LlamaModel>,
-        template: LlamaChatTemplate,
+        /// The GGUF's template, for llama.cpp's built-in engine, which
+        /// matches it against a fixed list of known formats. `None` when
+        /// the GGUF embeds none.
+        template: Option<LlamaChatTemplate>,
+        /// Renders the prompt when the built-in engine cannot: the GGUF's
+        /// template as Jinja (Gemma 4), else [`GENERIC_CHAT_TEMPLATE`].
+        jinja: ChatTemplate,
         n_ctx: u32,
         // Model-constant BOS inputs to `should_prepend_bos`, resolved once at
         // load (issue #201). `bos_piece` is the BOS token's text form (e.g.
@@ -124,9 +128,7 @@ mod real {
             let model = LlamaModel::load_from_file(backend, gguf_path, &model_params)
                 .map_err(|e| PrimerError::Inference(format!("GGUF load failed: {e}").into()))?;
 
-            let template = model.chat_template(None).unwrap_or_else(|_| {
-                LlamaChatTemplate::new(GENERIC_CHAT_TEMPLATE).expect("generic template is valid")
-            });
+            let template = model.chat_template(None).ok();
 
             let model_id = gguf_path
                 .file_stem()
@@ -138,9 +140,20 @@ mod real {
             // (a model with no BOS) collapses to `None` so the literal-BOS
             // guard never matches the start of every prompt.
             let vocab = model.vocab();
-            let bos_piece = String::from_utf8(vocab.token_to_piece(vocab.bos(), true, None))
-                .ok()
-                .filter(|s| !s.is_empty());
+            let piece = |token| {
+                String::from_utf8(vocab.token_to_piece(token, true, None))
+                    .ok()
+                    .filter(|s: &String| !s.is_empty())
+            };
+            let bos_piece = piece(vocab.bos());
+            let jinja = ChatTemplate::compile_or_fallback(
+                template.as_ref().and_then(|t| t.to_str().ok()),
+                GENERIC_CHAT_TEMPLATE,
+            )
+            .with_special_tokens(
+                bos_piece.as_deref().unwrap_or_default(),
+                &piece(vocab.eos()).unwrap_or_default(),
+            );
             let meta_add_bos = model
                 .meta_val_str(ADD_BOS_TOKEN_META_KEY)
                 .ok()
@@ -150,6 +163,7 @@ mod real {
                 model_id,
                 model: std::sync::Arc::new(model),
                 template,
+                jinja,
                 n_ctx: resolve_n_ctx(n_ctx_override),
                 bos_piece,
                 meta_add_bos,
@@ -166,6 +180,21 @@ mod real {
         pub fn bos_decision(&self, rendered: &str) -> BosDecision {
             bos_decision(rendered, self.bos_piece.as_deref(), self.meta_add_bos)
         }
+
+        /// Render through llama.cpp's built-in template engine, which knows
+        /// only a fixed list of formats and fails on any other template.
+        fn render_builtin(&self, template: &LlamaChatTemplate, prompt: &Prompt) -> Result<String> {
+            let messages = flatten_messages(prompt)
+                .into_iter()
+                .map(|m| {
+                    LlamaChatMessage::new(m.role.to_string(), m.content.to_string())
+                        .map_err(|e| PrimerError::Inference(format!("chat msg: {e}").into()))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            self.model
+                .apply_chat_template(template, &messages, true)
+                .map_err(|e| PrimerError::Inference(format!("chat template: {e}").into()))
+        }
     }
 
     impl LlamaEngine for RealLlamaEngine {
@@ -174,29 +203,17 @@ mod real {
         }
 
         fn render_prompt(&self, prompt: &Prompt) -> Result<String> {
-            let mut messages = Vec::with_capacity(prompt.messages.len() + 1);
-            if !prompt.system.is_empty() {
-                messages.push(
-                    LlamaChatMessage::new("system".to_string(), prompt.system.clone())
-                        .map_err(|e| PrimerError::Inference(format!("chat msg: {e}").into()))?,
-                );
+            if let Some(template) = &self.template {
+                match self.render_builtin(template, prompt) {
+                    Ok(rendered) => return Ok(rendered),
+                    // Expected for a format llama.cpp does not know (Gemma 4).
+                    Err(e) => tracing::debug!("llama.cpp chat template failed, using Jinja: {e}"),
+                }
             }
-            for m in &prompt.messages {
-                let role = match m.role {
-                    Role::System => "system",
-                    Role::User => "user",
-                    Role::Assistant => "assistant",
-                };
-                messages.push(
-                    LlamaChatMessage::new(role.to_string(), m.content.clone())
-                        .map_err(|e| PrimerError::Inference(format!("chat msg: {e}").into()))?,
-                );
-            }
-            self.model
-                .apply_chat_template(&self.template, &messages, true)
+            self.jinja
+                .render(prompt)
                 .map_err(|e| PrimerError::Inference(format!("chat template: {e}").into()))
         }
-
         fn infer(
             &self,
             rendered: &str,
@@ -216,8 +233,8 @@ mod real {
                 .new_context(backend, LlamaContextParams::default().with_n_ctx(n_ctx))
                 .map_err(|e| PrimerError::Inference(format!("context: {e}").into()))?;
 
-            // `apply_chat_template` returns plain text WITHOUT a prepended BOS
-            // token id, but `tokenize` parses special tokens in its input, so a
+            // The rendered prompt is plain text WITHOUT a prepended BOS token
+            // id, but `tokenize` parses special tokens in its input, so a
             // template that embeds a *literal* BOS marker (Gemma's `<bos>`,
             // Llama 3's `<|begin_of_text|>`) already yields one BOS. Adding
             // another (`add_special = true`) produces a quality-degrading
