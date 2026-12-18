@@ -125,10 +125,10 @@ pub fn parse_add_bos_metadata(raw: &str) -> Option<bool> {
 /// Decide whether to prepend the model's BOS token when tokenizing a
 /// chat-template-rendered prompt.
 ///
-/// `str_to_token` parses special tokens in its input (llama.cpp's
+/// `tokenize` parses special tokens in its input (llama.cpp's
 /// `parse_special` is on), so a chat template that embeds a *literal* BOS
 /// marker — e.g. Gemma's `<bos>` or Llama 3's `<|begin_of_text|>` — already
-/// yields a BOS token. Adding another via `AddBos::Always` produces a
+/// yields a BOS token. Adding another via `add_special = true` produces a
 /// quality-degrading double-BOS (issue #201).
 ///
 /// Decision, in priority order:
@@ -136,7 +136,7 @@ pub fn parse_add_bos_metadata(raw: &str) -> Option<bool> {
 ///    it, the template embeds the literal BOS — never add another (`false`).
 /// 2. Otherwise honour the model's `add_bos_token` metadata when present.
 /// 3. When metadata is absent (`None`), default to `true` — the historical
-///    `AddBos::Always` behaviour, correct for the common chat models
+///    `add_special = true` behaviour, correct for the common chat models
 ///    (Qwen / Llama 2 / Mistral) whose templates do not embed a literal BOS.
 pub fn should_prepend_bos(
     rendered: &str,
@@ -185,8 +185,8 @@ pub struct BosDecision {
     /// Whether `rendered` already begins with the literal `bos_piece` — the
     /// leg that makes the Gemma / Llama-3 family skip the extra BOS.
     pub template_embeds_bos: bool,
-    /// Final decision: `true` ⇒ tokenize with `AddBos::Always`, `false` ⇒
-    /// `AddBos::Never`. Equals [`should_prepend_bos`] over the same inputs.
+    /// Final decision: the `add_special` flag tokenization is given. Equals
+    /// [`should_prepend_bos`] over the same inputs.
     pub prepend_bos: bool,
 }
 
@@ -336,7 +336,7 @@ mod tests {
 
     #[test]
     fn should_prepend_bos_defaults_to_true_when_metadata_absent() {
-        // Historical AddBos::Always behaviour for common chat models.
+        // Historical add_special = true behaviour for common chat models.
         assert!(should_prepend_bos("User: hi", Some("<s>"), None));
         assert!(should_prepend_bos("User: hi", None, None));
     }

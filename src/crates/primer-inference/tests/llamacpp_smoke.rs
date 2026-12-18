@@ -45,8 +45,8 @@ async fn generates_nonempty_response() {
 /// Loads the GGUF at `PRIMER_LLAMACPP_TEST_GGUF`, renders a representative
 /// Socratic prompt through the model's own chat template, and reports the
 /// resolved [`BosDecision`](primer_inference::llamacpp::params::BosDecision).
-/// This surfaces the actual fix — which `AddBos` arm tokenization takes — that
-/// `generates_nonempty_response` cannot observe.
+/// This surfaces the actual fix — which `add_special` value tokenization
+/// takes — that `generates_nonempty_response` cannot observe.
 ///
 /// Set `PRIMER_LLAMACPP_EXPECT_PREPEND_BOS` to `true`/`false` to turn the
 /// printed diagnostic into a hard assertion. Empirically (real-model runs,

@@ -116,7 +116,7 @@ minijinja = "2"
 # `llamacpp` feature. Pinned because it is a 0.1.x crate (patch releases can
 # break). Does NOT pull `ort`, so it is independent of the workspace's
 # `=2.0.0-rc.10` ort pin.
-llama-cpp-2 = "0.1.146"
+llama-cpp-2 = "0.1.161"
 
 # Android JNI — pulled only by primer-speech's `android-native` feature.
 # `jni` provides safe Rust wrappers around the JNI C API so the Kotlin
