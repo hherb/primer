@@ -3,7 +3,7 @@
 **Audience:** future Claude Code session continuing work on this repo.
 **Last updated:** 2026-12-18 (UTC): one new code PR, the Jinja chat-template fallback for llama.cpp, stacked on #490 and #491.
 
-**Open at close:** #490 (`chore/llama-cpp-2-bump`), #491 (`docs/next-session-2026-12-18`) and this session's PR (`fix/llamacpp-jinja-template`). **Merge #490 and #491 first**, then this one. #491 and this PR both edit `NEXT_SESSION.md`, and squash-merging gives #490/#491 new SHAs on `main`, so after they land this branch needs `git fetch && git rebase --onto origin/main d77fe1e fix/llamacpp-jinja-template && git push --force-with-lease` (replays only this session's commits). No new issue.
+**Open at close:** #490 (`chore/llama-cpp-2-bump`), #491 (`docs/next-session-2026-12-18`) and this session's PR #492 (`fix/llamacpp-jinja-template`). **Merge #490 and #491 first**, then this one. #491 and this PR both edit `NEXT_SESSION.md`, and squash-merging gives #490/#491 new SHAs on `main`, so after they land this branch needs `git fetch && git rebase --onto origin/main d77fe1e fix/llamacpp-jinja-template && git push --force-with-lease` (replays only this session's commits). No new issue.
 
 **Since the last brief:**
 - **The owner asked to presume #490 and #491 merge** and to stack on them; this branch starts from a merge of the two (`d77fe1e`).
@@ -14,7 +14,7 @@
 
 > SHAs are branch-tip commits as pushed; squash-merge gives new ones on `main`.
 
-### This PR — `d49e6f4`: llama.cpp renders the templates llama.cpp does not know
+### #492 — `d49e6f4`: llama.cpp renders the templates llama.cpp does not know
 - **The bug:** llama.cpp's built-in template engine (`apply_chat_template`) matches a template against a fixed list of formats by substring; for any other it returns -1. So every turn failed for:
   - Gemma 4 (Ollama's `gemma4:e4b-it-qat` blob; it loads since #490).
   - **Any GGUF without a template:** the old `GENERIC_CHAT_TEMPLATE` fallback was Jinja, which the built-in engine cannot read, so the "fallback" failed too.
@@ -61,7 +61,7 @@
 
 ## What's next (concrete acceptance criteria)
 
-### 0. Merge #490 and #491, then rebase and merge this session's PR
+### 0. Merge #490 and #491, then rebase and merge #492
 - **Acceptance:** every check on #490/#491 passes, the `cargo clippy --features llamacpp` step of `feature-combos` included (it builds llama.cpp on Linux with no OpenSSL setting).
 - Then `git rebase --onto origin/main d77fe1e fix/llamacpp-jinja-template`, force-push, and the PR's checks pass (`feature-combos` runs `primer-inference --features qnn` tests, which now include the moved template tests).
 
