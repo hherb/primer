@@ -5,7 +5,8 @@
 //! save the session and learner if stores are configured — unlike the
 //! per-turn save site which gates on `learner_dirty`. Save failures emit
 //! `tracing::warn!` rather than propagating, matching the soft-fail
-//! posture used elsewhere.
+//! posture used elsewhere, and count in the same failure streaks as the
+//! per-turn saves (see `failing_subsystems`).
 //!
 //! Break-suggestion timing decisions live in `decide_intent_at_with_pack`
 //! — see `primer_core::session_timing` for the pure helper.
@@ -96,20 +97,11 @@ impl DialogueManager {
             concepts: vec![],
         });
 
-        if let Some(ref store) = self.storage
-            && let Err(e) = store.save_session(&self.session).await
-        {
+        if let Err(e) = self.save_session().await {
             tracing::warn!("session save failed: {e}");
         }
-        if let Some(ref ls) = self.learner_store {
-            // Lifecycle event: save unconditionally to materialise the row,
-            // then reset the dirty flag — disk now reflects in-memory state.
-            if let Err(e) = ls.save_learner(&self.learner).await {
-                tracing::warn!("learner save failed (open_session): {e}");
-            } else {
-                self.learner_dirty = false;
-            }
-        }
+        // Lifecycle event: save unconditionally to materialise the row.
+        self.save_learner("open_session").await;
 
         Ok(greeting)
     }
@@ -179,19 +171,11 @@ impl DialogueManager {
             }
         }
 
-        if let Some(ref store) = self.storage
-            && let Err(e) = store.save_session(&self.session).await
-        {
+        if let Err(e) = self.save_session().await {
             tracing::warn!("session save failed during resume: {e}");
         }
-        if let Some(ref ls) = self.learner_store {
-            // Lifecycle event: save unconditionally, reset dirty.
-            if let Err(e) = ls.save_learner(&self.learner).await {
-                tracing::warn!("learner save failed (resume_session): {e}");
-            } else {
-                self.learner_dirty = false;
-            }
-        }
+        // Lifecycle event: save unconditionally.
+        self.save_learner("resume_session").await;
         Ok(())
     }
 
@@ -340,7 +324,7 @@ impl DialogueManager {
         self.await_pending_background().await;
 
         self.session.ended_at = Some(Utc::now());
-        if let Some(ref store) = self.storage {
+        if self.storage.is_some() {
             let session_id = self.session.id;
             let turn_count = self.session.turns.len();
             tracing::debug!(
@@ -349,7 +333,7 @@ impl DialogueManager {
                 turn_count,
                 "close_session: saving final state"
             );
-            match store.save_session(&self.session).await {
+            match self.save_session().await {
                 Ok(()) => tracing::debug!(
                     target: "primer_pedagogy::persistence",
                     session_id = %session_id,
@@ -365,14 +349,7 @@ impl DialogueManager {
                 ),
             }
         }
-        if let Some(ref ls) = self.learner_store {
-            // Lifecycle event: final flush, save unconditionally and
-            // reset dirty (the manager is going away but be tidy).
-            if let Err(e) = ls.save_learner(&self.learner).await {
-                tracing::warn!("learner save failed (close_session): {e}");
-            } else {
-                self.learner_dirty = false;
-            }
-        }
+        // Lifecycle event: final flush, save unconditionally.
+        self.save_learner("close_session").await;
     }
 }

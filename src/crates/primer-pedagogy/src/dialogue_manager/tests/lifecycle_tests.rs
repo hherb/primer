@@ -675,3 +675,86 @@ async fn resume_session_does_not_apply_previous_sessions_pending_extraction() {
         "outgoing exchange's concepts should still reach the learner"
     );
 }
+
+/// A manager over a session store and a learner store, both refusable.
+fn manager_with_refusable_stores(
+    store: &Arc<ConceptCapturingStore>,
+    learner_store: &Arc<CountingLearnerStore>,
+) -> DialogueManager {
+    DialogueManager::new(
+        test_learner(),
+        Arc::new(RepeatingBackend),
+        Arc::new(EmptyKnowledge),
+        DialogueManagerStores {
+            session: Some(store.clone() as Arc<dyn SessionStore>),
+            learner: Some(learner_store.clone() as Arc<dyn primer_core::storage::LearnerStore>),
+        },
+        default_subsystems(),
+        PedagogyConfig::default(),
+    )
+}
+
+/// #474 follow-up: the open / resume / close saves count like the turn
+/// saves, so a store that refuses only those (a session opened, resumed
+/// and closed without a turn) is reported, by the session saves' streak.
+#[tokio::test]
+async fn refused_lifecycle_session_saves_are_reported() {
+    use primer_core::consts::pedagogy::SUBSYSTEM_FAILURE_NOTICE_STREAK;
+    use primer_core::subsystem::Subsystem;
+    assert_eq!(
+        SUBSYSTEM_FAILURE_NOTICE_STREAK, 3,
+        "one save per lifecycle event"
+    );
+
+    let store = Arc::new(ConceptCapturingStore::new());
+    let learner_store = Arc::new(CountingLearnerStore::new());
+    let mut dm = manager_with_refusable_stores(&store, &learner_store);
+    store.refuse_saves(true);
+
+    dm.open_session().await.unwrap();
+    let loaded = dm.session.clone();
+    dm.resume_session(loaded).await.unwrap();
+    assert_eq!(dm.failing_subsystems(), vec![]);
+    dm.close_session().await;
+    assert_eq!(dm.failing_subsystems(), vec![Subsystem::SessionStorage]);
+}
+
+/// The same for the learner saves the three lifecycle events make.
+#[tokio::test]
+async fn refused_lifecycle_learner_saves_are_reported() {
+    use primer_core::subsystem::Subsystem;
+
+    let store = Arc::new(ConceptCapturingStore::new());
+    let learner_store = Arc::new(CountingLearnerStore::new());
+    let mut dm = manager_with_refusable_stores(&store, &learner_store);
+    learner_store.refuse_saves(true);
+
+    dm.open_session().await.unwrap();
+    let loaded = dm.session.clone();
+    dm.resume_session(loaded).await.unwrap();
+    dm.close_session().await;
+    assert_eq!(dm.failing_subsystems(), vec![Subsystem::SessionStorage]);
+}
+
+/// A good lifecycle save ends a streak the turn saves built up.
+#[tokio::test]
+async fn a_good_close_save_ends_the_streak() {
+    use primer_core::consts::pedagogy::SUBSYSTEM_FAILURE_NOTICE_STREAK;
+    use primer_core::subsystem::Subsystem;
+
+    let store = Arc::new(ConceptCapturingStore::new());
+    let learner_store = Arc::new(CountingLearnerStore::new());
+    let mut dm = manager_with_refusable_stores(&store, &learner_store);
+    store.refuse_saves(true);
+    for _ in 0..SUBSYSTEM_FAILURE_NOTICE_STREAK {
+        dm.respond_to_streaming("why?", |_| {}).await.unwrap();
+        dm.await_pending_background().await;
+    }
+    assert_eq!(dm.failing_subsystems(), vec![Subsystem::SessionStorage]);
+
+    store.refuse_saves(false);
+    dm.close_session().await;
+    // The analysis saves' streak is still at the threshold: the close
+    // makes no analysis save. Only the session saves' streak ended.
+    assert_eq!(dm.session_save_streak.get(), 0);
+}
