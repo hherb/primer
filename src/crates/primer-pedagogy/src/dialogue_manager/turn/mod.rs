@@ -20,11 +20,14 @@
 //!   engagement classifier.
 //! - Step 6b: `spawn_post_response_task` (`spawn_tasks.rs`) — spawn the
 //!   chained extractor → comprehension task.
+//! - Step 7: `refresh_summary_if_due` (`summary.rs`), then a session save
+//!   when the summary changed.
 //!
-//! A caller may drop the turn's future at any `.await`. Dropped after
-//! step 4 recorded the reply, steps 5 and 6 are still owed
-//! (`analysis_owed`); `finish_dropped_turn` runs them at the next drain
-//! of the background tasks (issue #479).
+//! A caller may drop the turn's future at any `.await`. The slow one
+//! after step 4 is the summary call, which runs last, so a drop there
+//! owes nothing. Dropped during step 5's save instead, steps 5 and 6 are
+//! still owed (`analysis_owed`); `finish_dropped_turn` runs them at the
+//! next drain of the background tasks (issue #479).
 //!
 //! Spawn order in step 6 is load-bearing on serialised backends (e.g.
 //! single-instance Ollama with `OLLAMA_NUM_PARALLEL=1`): the classifier
@@ -119,7 +122,6 @@ impl DialogueManager {
             // next drain finishes the turn (issue #479).
             self.analysis_owed = true;
             self.update_learner_model(child_input, &intent);
-            self.refresh_summary_if_due().await;
         } else {
             // No reply was recorded, so there is none to attribute.
             self.secondary_served.clear();
@@ -142,6 +144,17 @@ impl DialogueManager {
         //    docs/TODO/OPTIMIZING_LLM_REQUEST_ORDER.md.
         if result.is_ok() {
             self.spawn_analysis_tasks();
+            // 7. Refresh the rolling summary if due. It comes after the
+            //    save and the spawns so that a caller who drops the turn
+            //    during this (slow) call leaves nothing owed, and the next
+            //    turn does not wait for tasks that only start then.
+            let covered = self.session.summary_through_turn_index;
+            self.refresh_summary_if_due().await;
+            if self.session.summary_through_turn_index != covered
+                && let Err(e) = self.save_session().await
+            {
+                tracing::warn!("summary save failed: {e}");
+            }
         }
 
         result
@@ -149,7 +162,7 @@ impl DialogueManager {
 
     /// Steps 5 and 6 for a reply whose turn was dropped after step 4
     /// recorded it (issue #479): a Ctrl+C, a voice-mode Stop or the GUI's
-    /// cancel drops the future during the summary call or the save. Does
+    /// cancel drops the future during the save. Does
     /// nothing when the last turn ran to its end. Called at the top of
     /// `await_pending_background`, so the next turn, a resume and the
     /// close all finish the dropped turn before they wait for its tasks.
@@ -157,9 +170,6 @@ impl DialogueManager {
     /// The save comes first because the tasks' own saves need the turn
     /// rows on disk. Dropped during that save, the flag stays set and the
     /// next drain tries again.
-    // shortcut: the tasks start only at the next drain, so a turn that
-    // follows a dropped one can wait the full blocking timeouts before its
-    // reply; spawn them from a drop guard if that delay is ever noticed.
     pub(in crate::dialogue_manager) async fn finish_dropped_turn(&mut self) {
         if !self.analysis_owed {
             return;
