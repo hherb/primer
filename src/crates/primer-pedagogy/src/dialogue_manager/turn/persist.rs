@@ -20,7 +20,7 @@ impl DialogueManager {
     /// is still inside the context window so the model already sees it
     /// directly. Failures `tracing::warn!` and never block.
     pub(super) async fn persist_turn(&mut self) {
-        if let Some(ref store) = self.storage {
+        if self.storage.is_some() {
             let session_id = self.session.id;
             let turn_count = self.session.turns.len();
             tracing::debug!(
@@ -29,10 +29,7 @@ impl DialogueManager {
                 turn_count,
                 "persist_turn: saving session"
             );
-            let saved = store.save_session(&self.session).await;
-            // Counted so an unwritable store is reported (issue #469).
-            self.session_save_streak.call().ok = saved.is_ok();
-            match saved {
+            match self.save_session().await {
                 Ok(()) => tracing::debug!(
                     target: "primer_pedagogy::persistence",
                     session_id = %session_id,
@@ -60,6 +57,17 @@ impl DialogueManager {
             }
         }
         self.spawn_embedding_task();
+    }
+
+    /// Save the session, counted so an unwritable store is reported
+    /// (issue #469). `Ok` when no store is configured.
+    pub(super) async fn save_session(&self) -> primer_core::error::Result<()> {
+        let Some(ref store) = self.storage else {
+            return Ok(());
+        };
+        let saved = store.save_session(&self.session).await;
+        self.session_save_streak.call().ok = saved.is_ok();
+        saved
     }
 
     /// Spawn a fire-and-forget embedding task for the most-recent
