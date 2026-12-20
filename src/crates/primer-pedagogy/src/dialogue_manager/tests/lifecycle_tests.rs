@@ -733,6 +733,8 @@ async fn refused_lifecycle_learner_saves_are_reported() {
     let loaded = dm.session.clone();
     dm.resume_session(loaded).await.unwrap();
     dm.close_session().await;
+    // One refused save per lifecycle event, counted in the learner streak.
+    assert_eq!(dm.learner_save_streak.get(), 3);
     assert_eq!(dm.failing_subsystems(), vec![Subsystem::SessionStorage]);
 }
 
@@ -751,10 +753,16 @@ async fn a_good_close_save_ends_the_streak() {
         dm.await_pending_background().await;
     }
     assert_eq!(dm.failing_subsystems(), vec![Subsystem::SessionStorage]);
+    // The session saves alone reached the threshold, not only the
+    // analysis saves the same store refuses.
+    assert!(dm.session_save_streak.get() >= SUBSYSTEM_FAILURE_NOTICE_STREAK);
+    let analysis_streak = dm.analysis_save_streak.get();
+    assert!(analysis_streak >= SUBSYSTEM_FAILURE_NOTICE_STREAK);
 
     store.refuse_saves(false);
     dm.close_session().await;
-    // The analysis saves' streak is still at the threshold: the close
-    // makes no analysis save. Only the session saves' streak ended.
+    // The close makes no analysis save, so that streak is unchanged.
+    // Only the session saves' streak ended.
+    assert_eq!(dm.analysis_save_streak.get(), analysis_streak);
     assert_eq!(dm.session_save_streak.get(), 0);
 }
