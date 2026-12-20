@@ -1,30 +1,31 @@
 # Primer — Next Session Brief
 
 **Audience:** future Claude Code session continuing work on this repo.
-**Last updated:** 2026-12-18 (UTC, second session of the day): one code PR, the #480 follow-up (the summary refresh now runs after the turn's save and analysis spawns).
+**Last updated:** 2026-12-19 (UTC): one code PR, the #474 follow-up (the open / resume / close saves now count in the save-failure streaks).
 
-**Open at close:** this session's PR #494 (`fix/dropped-turn-summary-last`), code + this brief in one PR. Nothing stacked under it; it merges straight onto `main`. No new issue.
+**Open at close:** this session's PR (`fix/count-lifecycle-saves`), code + this brief in one PR. Nothing stacked under it; it merges straight onto `main`. No new issue.
 
 **Since the last brief:**
-- **#490, #491, #492 and #493 are merged** (#493 was a docs refresh of README, CLAUDE.md and `docs/devel/` against the code).
-- **No host-completable issue is open** (#260, #192, #170 need the owner or a device). The owner picked the #480 follow-up from item 4's optional list.
+- **#494 and #495 are merged** (#495 was a CLAUDE.md wording fix after #492).
+- **No host-completable issue is open** (#260, #192, #170 need the owner or a device). The owner picked the #474 follow-up from item 4's optional list.
 
 ## What we shipped this session
 
 > SHAs are branch-tip commits as pushed; squash-merge gives new ones on `main`.
 
-### `383baf1`: a turn dropped in the summary call no longer delays the next one (#480 follow-up)
-- **The problem:** `respond_to_streaming` ran the periodic summary call (every 20 turns) *before* the turn's save and its analysis spawns. A turn dropped in that call (Ctrl+C, voice Stop, GUI cancel) owed both until the next drain, so the next turn could wait the full blocking timeouts (3 s classifier, 10 s extractor + comprehension) before its reply. This was the `shortcut:` on `finish_dropped_turn`.
-- **The fix** (`primer-pedagogy/src/dialogue_manager/turn/mod.rs`): the summary refresh is now step 7, after the save (step 5) and the spawns (step 6). When it changed the summary, a second session save stores it. The `shortcut:` comment is gone.
-  - New `DialogueManager::save_session` (`turn/persist.rs`): the counted session save (`session_save_streak`), now shared by `persist_turn` and the step-7 save.
-  - `analysis_owed` / `finish_dropped_turn` stay, for a drop during the save itself (a SQLite save does not yield, so that window is near zero today).
-- **Tests** (`tests/dropped_turn_tests.rs`, +2):
-  - `a_turn_dropped_in_the_summary_has_already_started_its_analysis`: failed before the fix.
-  - `a_refreshed_summary_is_saved`: passed before too (guards the reorder); it fails when the step-7 save is removed (checked by mutation).
-- **Docs:** CLAUDE.md (the `respond_to_streaming` bullet, the `dialogue_manager` step list), `docs/devel/03-inference-and-pedagogy.md`, `docs/devel/05-storage-and-sessions.md`. README and ROADMAP do not describe this path.
+### `2be7a23`: the lifecycle saves count in the save-failure streaks (#474 follow-up)
+- **The problem:** `open_session`, `resume_session` and `close_session` called the stores directly, so their refused saves were never counted. A store that refused only those, or a close that failed after two refused turns, raised no `SessionStorage` notice (the CLI and the GUI check once more after the close).
+- **The fix** (`primer-pedagogy/src/dialogue_manager/`):
+  - New `DialogueManager::save_learner(site)` in `turn/persist.rs`: the counted learner save (`learner_save_streak`); it clears `learner_dirty` on success and logs `site` on failure. `persist_turn` uses it too.
+  - `save_session` and `save_learner` are now `pub(in crate::dialogue_manager)`, and `lifecycle.rs` calls them for all six lifecycle saves (session + learner on open, resume, close).
+- **Tests** (`tests/lifecycle_tests.rs`, +3, all failed before the fix):
+  - `refused_lifecycle_session_saves_are_reported`: open + resume + close on a refusing session store raises the notice.
+  - `refused_lifecycle_learner_saves_are_reported`: the same for the learner store.
+  - `a_good_close_save_ends_the_streak`: after three refused turns, a good close save resets `session_save_streak`.
+- **Docs:** CLAUDE.md (the session-store notice sentence), `docs/devel/05-storage-and-sessions.md`, `06-classifiers-and-learner-model.md`, `08-testing-and-debugging.md`. README and ROADMAP do not describe this path.
 
 ### Checks run
-- `cargo test --workspace`: 1637 passed, 0 failed (1635 + 2).
+- `cargo test --workspace`: 1640 passed, 0 failed (1637 + 3).
 - `cargo clippy --workspace --all-targets -D warnings`, rustdoc `-D warnings` on `primer-pedagogy`, fmt.
 - **Not run:** the feature arms (the change is in `primer-pedagogy`, which has no features), a real app run.
 
@@ -34,7 +35,7 @@
 
 ## What's next (concrete acceptance criteria)
 
-### 0. Merge #494
+### 0. Merge this session's PR (`fix/count-lifecycle-saves`)
 - **Acceptance:** every check passes; `cargo test (default features)` is the required one.
 
 ### 1. Sweep + inline-test detector: re-run EVERY session
@@ -72,9 +73,9 @@ Commands are in the resume block.
 - Optional candidates:
   - **#475 follow-up:** the `--speech` stop is seen only at the voice loop's `select!` points; on the macOS-native build (current-thread runtime) a Ctrl+C during synchronous TTS synthesis takes effect when that phrase ends. Fine unless someone notices.
   - **#476 follow-up:** expose `call_timeout` (CLI flag + GUI setting) only if a slow local model needs more than 60 s.
-  - **#474 follow-up:** the lifecycle saves (open / resume / close) are not counted; count them if a failing close ever matters.
   - **#481 follow-up:** upgrade the installed Tauri CLI to 2.13 (`cargo install tauri-cli --version 2.13.1 --locked`, owner's machine) and update the two docs that name 2.11.1 (`docs/devel/android-build-quickstart.md`, `docs/devel/android-test-apk-build.md`). Not needed: CLI 2.11.1 builds the APK against the 2.13.1 crate.
-- **Done this session:** the #480 follow-up (summary refresh last).
+- **Done this session:** the #474 follow-up (lifecycle saves counted).
+- **Done by #494:** the #480 follow-up (summary refresh last).
 - **Done by #490:** the `llama-cpp-2` bump.
 - **Done by #492:** the Gemma check. Gemma 4 loads and now answers (Jinja fallback); Ollama's gemma3 blobs still fail to load (recorded in ROADMAP #201).
 - **Optional, Jinja-fallback follow-ups:**
@@ -123,7 +124,11 @@ Commands are in the resume block.
 ### Owner decisions needed
 - **None blocking.** Still to confirm from #488: the floor of -1.0, and dropping unclear speech instead of decoding it again.
 
-### This session (summary refresh last)
+### This session (lifecycle saves counted)
+- **A failed close can now raise the notice after the session ended.** The CLI prints it as a `Warning:` after its last line; the GUI shows the banner on its post-close sidebar refresh. Intended: the close is the save that sets `ended_at`.
+- **The three analysis saves still share one streak** (unchanged): one of them failing alone can be hidden by the others.
+
+### From #494 (merged; summary refresh last)
 - **On a serialised backend** (single-instance Ollama, `OLLAMA_NUM_PARALLEL=1`) the summary call now queues behind the turn's classifier and extractor calls, so on a summary turn (every 20 turns) `respond_to_streaming` returns later than before: the GUI's `turn_complete` and the voice loop's end of turn (its stream closes only after the post-reply work) wait for them. The next reply no longer waits for them, so the total is about the same; on a parallel backend (cloud) it is shorter.
 - **A summary turn now saves the session twice** (the second only when the summary changed). Both saves count in `session_save_streak`, so an unwritable store reaches the notice threshold one save sooner on such a turn.
 - **A turn dropped in the summary call keeps the old summary** in memory and on disk; the next turn's `refresh_summary_if_due` runs it again.
@@ -539,7 +544,7 @@ Commands are in the resume block.
 
 ```bash
 cd /Users/hherb/src/primer && git status --short && git checkout main && git pull --ff-only && git log --oneline -8 && gh pr list --state open
-# Open at close: fix/dropped-turn-summary-last (this session's PR). If not merged yet: git checkout fix/dropped-turn-summary-last
+# Open at close: fix/count-lifecycle-saves (this session's PR). If not merged yet: git checkout fix/count-lifecycle-saves
 S=/private/tmp/primer-scratch; mkdir -p "$S"   # or the session's scratchpad dir
 
 # === Oversized-file sweep + inline-test detector (re-verify EVERY session) ===
@@ -548,7 +553,10 @@ find crates -name '*.rs' -not -path '*/vendor/*' -not -name 'tests.rs' | xargs w
 for f in $(find crates -name '*.rs' -not -path '*/vendor/*' -not -name 'tests.rs' | xargs wc -l | awk '$1>500 && $2!="total"{print $2}'); do \
   awk '/#\[cfg\(test\)\]/{ln=NR} ln && NR==ln+1 && /^[[:space:]]*mod .*\{/{print FILENAME" inline mod @"NR}' "$f"; done
 
-# === Summary refresh last (this session) ===
+# === Lifecycle saves counted (this session) ===
+~/.cargo/bin/cargo test -p primer-pedagogy --lib lifecycle_tests   # 21 tests (+3: refused_lifecycle_*, a_good_close_save_ends_the_streak)
+
+# === Summary refresh last (#494) ===
 ~/.cargo/bin/cargo test -p primer-pedagogy --lib dropped_turn_tests   # 5 tests
 
 # === Jinja chat-template fallback (#492) ===
@@ -667,7 +675,6 @@ for spec in "-p primer-speech --features voice-loop,silero,whisper,piper,cpal,su
 
 ## Reporting back
 
-- **This session:** when a child stops the Primer while it is quietly writing its periodic conversation summary (every 20 turns), the next question no longer waits up to 10 seconds for the background analysis. The turn now saves itself and starts its analysis before the summary, not after.
+- **This session:** when the session database refuses the saves made when a session opens, resumes or closes, the Primer now reports it, like it already did for the saves after each turn. Before, a database that failed only there stayed silent.
 - **To merge:** this session's PR. Nothing else is open.
-- **Trade-off:** with a single-request local server (Ollama with one slot), on those summary turns the "reply finished" moment comes a little later, because the summary waits behind the analysis. The next reply comes sooner, so the total is about the same.
 - **Nothing needed from you.** Items 2–3 (voice and banner checks in the real app) are still open.

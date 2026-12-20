@@ -100,8 +100,8 @@ async fn converse_and_close(
     if matches!(ending, Ok(Ending::QuitWord)) {
         println!("\nPrimer: That was a good conversation. Until next time.\n");
     }
-    // The close waited for the last turn's calls: say so if they completed
-    // a failure streak.
+    // The close waited for the last turn's calls and made its own saves:
+    // say so if either completed a failure streak.
     if let Some(line) = notes.subsystem_change(dm) {
         eprintln!("{line}\n");
     }

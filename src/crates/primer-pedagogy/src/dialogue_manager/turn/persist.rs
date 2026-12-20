@@ -10,8 +10,8 @@ impl DialogueManager {
     /// SQLite write transactions). Lifecycle events save the learner
     /// unconditionally — that path is in `lifecycle.rs`. Each save here
     /// counts in a streak of its own, so a store that keeps refusing
-    /// either is reported (issue #469); the lifecycle saves are not
-    /// counted.
+    /// either is reported (issue #469); the lifecycle saves count in the
+    /// same streaks.
     ///
     /// When an embedder is configured, also fire-and-forget a task that
     /// embeds the most-recent (child, primer) turns and stores their
@@ -45,29 +45,38 @@ impl DialogueManager {
                 ),
             }
         }
-        if self.learner_dirty
-            && let Some(ref ls) = self.learner_store
-        {
-            let saved = ls.save_learner(&self.learner).await;
-            self.learner_save_streak.call().ok = saved.is_ok();
-            if let Err(e) = saved {
-                tracing::warn!("learner save failed (per-turn): {e}");
-            } else {
-                self.learner_dirty = false;
-            }
+        if self.learner_dirty && self.learner_store.is_some() {
+            self.save_learner("per-turn").await;
         }
         self.spawn_embedding_task();
     }
 
     /// Save the session, counted so an unwritable store is reported
-    /// (issue #469). `Ok` when no store is configured.
-    pub(super) async fn save_session(&self) -> primer_core::error::Result<()> {
+    /// (issue #469; the lifecycle saves too since the #474 follow-up).
+    /// `Ok` when no store is configured.
+    pub(in crate::dialogue_manager) async fn save_session(&self) -> primer_core::error::Result<()> {
         let Some(ref store) = self.storage else {
             return Ok(());
         };
         let saved = store.save_session(&self.session).await;
         self.session_save_streak.call().ok = saved.is_ok();
         saved
+    }
+
+    /// Save the learner model, counted like [`Self::save_session`]. A
+    /// failure is logged with `site` (where the save was made) and leaves
+    /// `learner_dirty` set; a success clears it, since disk then holds
+    /// the in-memory model. Nothing happens when no store is configured.
+    pub(in crate::dialogue_manager) async fn save_learner(&mut self, site: &str) {
+        let Some(ref ls) = self.learner_store else {
+            return;
+        };
+        let saved = ls.save_learner(&self.learner).await;
+        self.learner_save_streak.call().ok = saved.is_ok();
+        match saved {
+            Ok(()) => self.learner_dirty = false,
+            Err(e) => tracing::warn!("learner save failed ({site}): {e}"),
+        }
     }
 
     /// Spawn a fire-and-forget embedding task for the most-recent
