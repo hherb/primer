@@ -4,10 +4,10 @@
 //! back-compat re-export of [`ChannelStt`] (the streaming-STT adapter that
 //! decouples the audio capture thread from the voice loop; it now lives in
 //! the cpal-free `super::channel_stt`), plus a small set of factories
-//! (`SpeakerPipeline::start`, `MicPipeline::start`,
-//! `make_on_audio`, `make_drain_hook`, all `pub(super)`, i.e.
-//! `voice_loop`-private) that absorb the ~250-line
-//! tail every concrete builder used to copy verbatim.
+//! (`SpeakerPipeline::start`, `MicPipeline::start`, `make_on_audio`,
+//! `make_drain_hook`, `make_clear_speaker`, all `pub(super)`, i.e.
+//! `voice_loop`-private) that absorb the ~250-line tail every concrete
+//! builder used to copy verbatim.
 //!
 //! All concrete backend builders — whisper+piper in `super::backends`,
 //! SFSpeechRecognizer + Silero in `super::backends_macos_native`, and
@@ -25,7 +25,7 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use ringbuf::HeapCons;
@@ -33,7 +33,7 @@ use ringbuf::HeapProd;
 
 use primer_core::error::Result;
 
-use crate::voice_loop::{DrainHook, LoopBackends};
+use crate::voice_loop::{ClearSpeaker, DrainHook, LoopBackends};
 use crate::{MicCapture, Resampler, SpeakerSink};
 
 /// Output resampler chunk size (input samples per `resampler.process`
@@ -351,6 +351,14 @@ pub(super) fn make_drain_hook(
             }
         })
     })
+}
+
+/// Build the hook the voice loop calls when a Stop cuts a reply short
+/// (#325 stage 4). `discard` is [`SpeakerSink::discard_flag`]: the cpal
+/// output callback empties the speaker ring buffer at its next run, so
+/// the drain hook that follows returns almost at once.
+pub(super) fn make_clear_speaker(discard: Arc<AtomicBool>) -> ClearSpeaker {
+    Box::new(move || discard.store(true, Ordering::Release))
 }
 
 #[cfg(test)]

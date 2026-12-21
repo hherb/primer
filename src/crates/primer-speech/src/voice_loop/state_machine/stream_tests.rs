@@ -19,9 +19,12 @@ use crate::voice_loop::observer::{ExitReason, VoiceState};
 /// Each push: the text and when (paused-clock) it arrived.
 type PushLog = Arc<Mutex<Vec<(String, Instant)>>>;
 
-/// Presses Stop from inside the given (1-based) push, where the test
+/// A Stop or an external stop, sent when called.
+type PressFn = Box<dyn FnOnce() + Send>;
+
+/// Runs the press from inside the given (1-based) push, where the test
 /// itself cannot run: `push_text` is synchronous.
-type PressAt = Arc<Mutex<Option<(usize, tokio::sync::mpsc::Sender<()>)>>>;
+type PressAt = Arc<Mutex<Option<(usize, PressFn)>>>;
 
 /// TTS that records every `push_text` and wakes the test on each one.
 /// Push number `fail_at` (1-based; 0 = never) returns an error.
@@ -63,11 +66,11 @@ impl SynthesisSession for LoggingSession {
             log.len()
         };
         self.pushed.notify_one();
-        if let Some((at, tx)) = self.press_at.lock().unwrap().as_ref()
-            && *at == n
-        {
-            tx.try_send(()).unwrap();
+        let mut press = self.press_at.lock().unwrap();
+        if press.as_ref().is_some_and(|(at, _)| *at == n) {
+            (press.take().unwrap().1)();
         }
+        drop(press);
         if self.fail_at.load(Ordering::SeqCst) == n {
             return Err(PrimerError::Speech("tts boom".into()));
         }
@@ -535,7 +538,8 @@ async fn stop_after_the_reply_resolved_skips_the_remaining_phrases() {
         None,
         rig.observer.clone(),
     );
-    *rig.press_at.lock().unwrap() = Some((2, handle.cancel_response_tx.clone()));
+    let cancel = handle.cancel_response_tx.clone();
+    *rig.press_at.lock().unwrap() = Some((2, Box::new(move || cancel.try_send(()).unwrap())));
     join.await.unwrap().unwrap();
     assert_eq!(pushes(&rig), vec!["One.\n\n", "Two.\n\n"]);
     assert!(rig.observer.events().iter().any(|e| matches!(
@@ -706,4 +710,195 @@ async fn a_blank_line_ends_an_unterminated_phrase() {
             "The sun is a star.\n\n"
         ]
     );
+}
+
+/// Which press a [`speaker_tail`] run makes.
+#[derive(Clone, Copy)]
+enum Press {
+    /// The Stop button.
+    Cancel,
+    /// End voice mode.
+    Stop,
+}
+
+/// When a [`speaker_tail`] run presses.
+#[derive(Clone, Copy)]
+enum When {
+    /// While the first phrase is synthesised.
+    FirstPhrase,
+    /// After the last phrase, while the queued audio plays out.
+    Drain,
+}
+
+/// How long the mock speaker "plays" its queue when nothing clears it.
+/// Paused-clock time: a missing clear fails the test instead of hanging it.
+const QUEUED_AUDIO: Duration = Duration::from_secs(5);
+
+/// "One. Two. Three." arriving while the first phrase is spoken, so
+/// `speak_streaming` speaks it.
+fn streamed_reply() -> Vec<Step> {
+    vec![
+        Step::Chunk("One. "),
+        Step::Sleep(Duration::from_secs(10)),
+        Step::Chunk("Two. Three."),
+    ]
+}
+
+/// The same reply complete before the think hold ends, so `speak`
+/// speaks it.
+fn whole_reply() -> Vec<Step> {
+    vec![Step::Chunk("One. Two. Three.")]
+}
+
+/// #325 stage 4: run one three-phrase reply and return what the
+/// end-of-turn tail did to the speaker, in order: `"flush"` (the empty
+/// flush sentinel through `on_audio`), `"clear"` (the `clear_speaker`
+/// hook) and `"drain"` (the drain hook is called). After a press in the
+/// drain, the drain hook's future ends only once the speaker is cleared.
+async fn speaker_tail(script: Vec<Step>, press: Option<(Press, When)>) -> (Vec<&'static str>, Rig) {
+    let rig = rig();
+    let tail: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+    let log = |what: &'static str| {
+        let tail = Arc::clone(&tail);
+        move || tail.lock().unwrap().push(what)
+    };
+    let cleared = Arc::new(tokio::sync::Notify::new());
+    let in_drain: Arc<Mutex<Option<PressFn>>> = Arc::default();
+
+    let mut backends = backends(&rig, Arc::new(MockStreamingStt::new("tell me")));
+    backends.clear_speaker = Some({
+        let (log_clear, cleared) = (log("clear"), Arc::clone(&cleared));
+        Box::new(move || {
+            log_clear();
+            cleared.notify_one();
+        })
+    });
+    let (flush, drain) = (log("flush"), log("drain"));
+    let drain_hook: super::DrainHook = {
+        let in_drain = Arc::clone(&in_drain);
+        Box::new(move || {
+            drain();
+            let pressed = in_drain.lock().unwrap().take().map(|press| press());
+            let cleared = Arc::clone(&cleared);
+            Box::pin(async move {
+                if pressed.is_some() {
+                    let _ = tokio::time::timeout(QUEUED_AUDIO, cleared.notified()).await;
+                }
+            })
+        })
+    };
+    let (handle, join) = super::run_loop(
+        backends,
+        one_utterance(),
+        responder(&rig, script),
+        Box::new(move |samples| {
+            if samples.is_empty() {
+                flush();
+            }
+        }),
+        Some(drain_hook),
+        false,
+        None,
+        rig.observer.clone(),
+    );
+    let super::LoopHandle {
+        stop_tx,
+        cancel_response_tx,
+    } = handle;
+    // A dropped stop sender is a stop, so an unused one is kept alive.
+    let mut keep_stop = None;
+    let press_fn: Option<PressFn> = match press {
+        Some((Press::Cancel, _)) => {
+            keep_stop = Some(stop_tx);
+            let cancel = cancel_response_tx.clone();
+            Some(Box::new(move || cancel.try_send(()).unwrap()))
+        }
+        Some((Press::Stop, _)) => Some(Box::new(move || stop_tx.send(()).unwrap())),
+        None => {
+            keep_stop = Some(stop_tx);
+            None
+        }
+    };
+    match press {
+        Some((_, When::FirstPhrase)) => {
+            *rig.press_at.lock().unwrap() = press_fn.map(|press| (1, press));
+        }
+        Some((_, When::Drain)) => *in_drain.lock().unwrap() = press_fn,
+        None => {}
+    }
+    join.await.unwrap().unwrap();
+    drop(keep_stop);
+    let tail = tail.lock().unwrap().clone();
+    (tail, rig)
+}
+
+fn user_cancelled(rig: &Rig) -> bool {
+    rig.observer.events().iter().any(|e| {
+        matches!(
+            e,
+            MockEvent::StateChange { state: VoiceState::Listen, hint: Some(h) } if h == "user_cancel"
+        )
+    })
+}
+
+/// A Stop while a phrase is synthesised empties the speaker before the
+/// drain wait, so the queued audio is not played out, and no further
+/// phrase is pushed. The flush comes first: its resampler tail belongs to
+/// the cut-off reply and is discarded with it. Holds for a streamed reply
+/// and for a whole one.
+#[tokio::test(start_paused = true)]
+async fn a_cancel_between_phrases_clears_the_speaker_before_the_drain() {
+    for script in [streamed_reply(), whole_reply()] {
+        let (tail, rig) = speaker_tail(script, Some((Press::Cancel, When::FirstPhrase))).await;
+        assert_eq!(tail, vec!["flush", "clear", "drain"]);
+        assert_eq!(pushes(&rig), vec!["One.\n\n"]);
+        assert!(user_cancelled(&rig));
+    }
+}
+
+/// Ending voice mode mid-reply silences the speaker too.
+#[tokio::test(start_paused = true)]
+async fn an_external_stop_between_phrases_clears_the_speaker_before_the_drain() {
+    for script in [streamed_reply(), whole_reply()] {
+        let (tail, rig) = speaker_tail(script, Some((Press::Stop, When::FirstPhrase))).await;
+        assert_eq!(tail, vec!["flush", "clear", "drain"]);
+        assert_eq!(pushes(&rig), vec!["One.\n\n"]);
+        assert_eq!(exits(&rig), vec![ExitReason::UserStop]);
+    }
+}
+
+/// Synthesis runs ahead of playback, so a Stop often comes after the last
+/// phrase was pushed, while the queue plays out. It cuts the drain wait
+/// short by clearing the speaker.
+#[tokio::test(start_paused = true)]
+async fn a_cancel_during_the_drain_clears_the_speaker() {
+    for script in [streamed_reply(), whole_reply()] {
+        let (tail, rig) = speaker_tail(script, Some((Press::Cancel, When::Drain))).await;
+        // The clear came while the drain was still waiting: a drain that
+        // ends first (after `QUEUED_AUDIO`) leaves no press to clear on.
+        assert_eq!(tail, vec!["flush", "drain", "clear"]);
+        assert_eq!(pushes(&rig).len(), 3, "the reply was already synthesised");
+        assert!(user_cancelled(&rig));
+    }
+}
+
+/// The same for ending voice mode during the drain.
+#[tokio::test(start_paused = true)]
+async fn an_external_stop_during_the_drain_clears_the_speaker() {
+    for script in [streamed_reply(), whole_reply()] {
+        let (tail, rig) = speaker_tail(script, Some((Press::Stop, When::Drain))).await;
+        assert_eq!(tail, vec!["flush", "drain", "clear"]);
+        assert_eq!(exits(&rig), vec![ExitReason::UserStop]);
+    }
+}
+
+/// A reply spoken in full is never cleared: that would cut off its end.
+#[tokio::test(start_paused = true)]
+async fn a_finished_reply_does_not_clear_the_speaker() {
+    for script in [streamed_reply(), whole_reply()] {
+        let (tail, rig) = speaker_tail(script, None).await;
+        assert_eq!(tail, vec!["flush", "drain"]);
+        assert_eq!(pushes(&rig).len(), 3);
+        assert!(!user_cancelled(&rig));
+    }
 }

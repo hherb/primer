@@ -229,6 +229,9 @@ pub struct SpeakerSink {
     /// — otherwise `push_slice` returns 0 forever and the producer
     /// hangs waiting for a drain that will never come.
     errored: Arc<AtomicBool>,
+    /// Request to throw away the queued audio; the output callback
+    /// honours it at its next run. See [`SpeakerSink::discard_flag`].
+    discard: Arc<AtomicBool>,
 }
 
 impl SpeakerSink {
@@ -252,6 +255,7 @@ impl SpeakerSink {
         let (prod, mut cons) = rb.split();
 
         let errored = Arc::new(AtomicBool::new(false));
+        let discard = Arc::new(AtomicBool::new(false));
 
         // Release on the producer side pairs with Acquire on the consumer
         // (push_all_with_bail / wait_for_drain). SeqCst would also work
@@ -267,19 +271,37 @@ impl SpeakerSink {
         let stream = match format {
             SampleFormat::F32 => device.build_output_stream(
                 &config,
-                move |out: &mut [f32], _info| pull_to_device_f32(&mut cons, out, channels),
+                {
+                    let discard = Arc::clone(&discard);
+                    move |out: &mut [f32], _info| {
+                        discard_if_requested(&mut cons, &discard);
+                        pull_to_device_f32(&mut cons, out, channels)
+                    }
+                },
                 make_err_callback(),
                 None,
             ),
             SampleFormat::I16 => device.build_output_stream(
                 &config,
-                move |out: &mut [i16], _info| pull_to_device_i16(&mut cons, out, channels),
+                {
+                    let discard = Arc::clone(&discard);
+                    move |out: &mut [i16], _info| {
+                        discard_if_requested(&mut cons, &discard);
+                        pull_to_device_i16(&mut cons, out, channels)
+                    }
+                },
                 make_err_callback(),
                 None,
             ),
             SampleFormat::U16 => device.build_output_stream(
                 &config,
-                move |out: &mut [u16], _info| pull_to_device_u16(&mut cons, out, channels),
+                {
+                    let discard = Arc::clone(&discard);
+                    move |out: &mut [u16], _info| {
+                        discard_if_requested(&mut cons, &discard);
+                        pull_to_device_u16(&mut cons, out, channels)
+                    }
+                },
                 make_err_callback(),
                 None,
             ),
@@ -301,6 +323,7 @@ impl SpeakerSink {
                 sample_rate,
                 channels,
                 errored,
+                discard,
             },
             prod,
         ))
@@ -311,6 +334,23 @@ impl SpeakerSink {
     /// retry loop terminates if the cpal output stream reports an error.
     pub fn errored_flag(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.errored)
+    }
+
+    /// Clone of the "discard the queued audio" flag. Store `true`
+    /// (`Release`) to silence the speaker: the output callback empties
+    /// the ring buffer at its next run and resets the flag. The producer
+    /// cannot do this itself; only the consumer side can drop samples.
+    pub fn discard_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.discard)
+    }
+}
+
+/// Empty `cons` if a discard was requested, and consume the request.
+/// Runs at the top of every output callback, so it cannot block or
+/// allocate: for `f32` samples `clear` only moves the read index.
+fn discard_if_requested(cons: &mut HeapCons<f32>, discard: &AtomicBool) {
+    if discard.swap(false, Ordering::AcqRel) {
+        cons.clear();
     }
 }
 

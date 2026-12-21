@@ -285,3 +285,25 @@ fn hardware_loopback_one_second() {
     std::thread::sleep(std::time::Duration::from_millis(500));
     drop(spk);
 }
+
+/// #325 stage 4: a requested discard empties the ring buffer once and
+/// resets the request, so audio pushed afterwards plays.
+#[test]
+fn discard_if_requested_empties_the_buffer_once() {
+    let rb = HeapRb::<f32>::new(64);
+    let (mut prod, mut cons) = rb.split();
+    let discard = AtomicBool::new(false);
+
+    prod.push_slice(&[0.1, 0.2, 0.3]);
+    discard_if_requested(&mut cons, &discard);
+    assert_eq!(cons.occupied_len(), 3, "no request, nothing discarded");
+
+    discard.store(true, Ordering::Release);
+    discard_if_requested(&mut cons, &discard);
+    assert_eq!(cons.occupied_len(), 0, "the queued audio is gone");
+    assert!(!discard.load(Ordering::Acquire), "the request is consumed");
+
+    prod.push_slice(&[0.4]);
+    discard_if_requested(&mut cons, &discard);
+    assert_eq!(cons.occupied_len(), 1, "later audio is kept");
+}

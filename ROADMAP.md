@@ -107,7 +107,7 @@ Step 1.2.0 (device validation) ✅ **PASSED on hardware** (RedMagic 11 Pro, 2026
 ### 2.2 — Text-to-speech
 
 - [x] `PiperTts` streaming TTS (sentence-boundary chunking).
-- [x] Stream LLM deltas into TTS so the first phrase plays before generation ends (#325, PRs #425–#427; design note `docs/superpowers/specs/2026-11-25-stream-llm-into-tts-design.md`). Speech starts at the first complete sentence, but no sooner than `MIN_THINK_HOLD` (1.2 s) after the child stops, so the child can still continue (D1); "bye" ends the session before any LLM call (D2). The hold is untuned on device; the optional `clear_speaker` hook (stage 4) is not done.
+- [x] Stream LLM deltas into TTS so the first phrase plays before generation ends (#325, PRs #425–#427; design note `docs/superpowers/specs/2026-11-25-stream-llm-into-tts-design.md`). Speech starts at the first complete sentence, but no sooner than `MIN_THINK_HOLD` (1.2 s) after the child stops, so the child can still continue (D1); "bye" ends the session before any LLM call (D2). The hold is untuned on device. Stage 4 is done: a Stop (or ending voice mode) empties the speaker buffer through the `clear_speaker` hook, also when it is pressed after the last sentence was queued or during a reply that was complete before the hold; not heard on real audio yet, and Android (where the OS plays the audio) still finishes the current phrase.
 - [ ] Warm, patient voice profile selection.
 
 ### 2.3 — Conversation flow

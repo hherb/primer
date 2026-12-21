@@ -69,6 +69,11 @@ pub struct LoopBackends {
     /// Locale the SPEAK phase looks up in the maps above. v1 binds it
     /// for the lifetime of the loop.
     pub active_locale: primer_core::i18n::Locale,
+    /// Discards the audio still queued for the speaker. SPEAK calls it
+    /// when a Stop or an external stop cuts a reply short, so the queued
+    /// phrases are not played out (#325 stage 4). `None` (tests, and
+    /// Android, where the OS owns playback) plays the queue out.
+    pub clear_speaker: Option<ClearSpeaker>,
 }
 
 impl LoopBackends {
@@ -91,6 +96,7 @@ impl LoopBackends {
             tts_by_locale,
             voice_by_locale,
             active_locale: locale,
+            clear_speaker: None,
         }
     }
 
@@ -146,6 +152,12 @@ impl LoopBackends {
 /// pool. See PR #12 review for the full discussion.
 pub type DrainHook =
     Box<dyn FnMut() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send>;
+
+/// Hook that discards the audio queued for the speaker; see
+/// [`LoopBackends::clear_speaker`]. It must return at once: production
+/// only sets a flag that the `cpal` output callback reads. `Sync` because
+/// the loop holds `&LoopBackends` across `.await`s.
+pub type ClearSpeaker = Box<dyn Fn() + Send + Sync>;
 
 /// One commit cycle: receives transcripts on `transcript_rx`, runs the
 /// LLM, returns the full Primer reply (for the caller to print and feed

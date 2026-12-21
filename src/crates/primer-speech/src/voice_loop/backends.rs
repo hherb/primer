@@ -35,7 +35,8 @@ use primer_core::speech::{
 };
 
 use crate::voice_loop::backends_common::{
-    ChannelStt, LocalBackends, MicPipeline, SpeakerPipeline, make_drain_hook, make_on_audio,
+    ChannelStt, LocalBackends, MicPipeline, SpeakerPipeline, make_clear_speaker, make_drain_hook,
+    make_on_audio,
 };
 use crate::voice_loop::{LoopBackends, VAD_EVENT_CHANNEL_CAPACITY};
 use crate::{Resampler, SileroVad, SileroVadParams, WhisperStt};
@@ -275,7 +276,7 @@ pub async fn build_local_backends(
 
     // ── Build LoopBackends (single-locale; the ChannelStt adapter
     //    reads transcripts from the audio thread). ────────────────
-    let backends = LoopBackends::single_locale(
+    let mut backends = LoopBackends::single_locale(
         Arc::new(ChannelStt {
             rx: Arc::new(std::sync::Mutex::new(transcript_rx)),
         }),
@@ -284,6 +285,7 @@ pub async fn build_local_backends(
         locale,
     );
     backends.ensure_active_locale_coverage()?;
+    backends.clear_speaker = Some(make_clear_speaker(pipeline.spk.discard_flag()));
 
     // ── on_audio closure + drain hook ───────────────────────────
     let on_audio = make_on_audio(
