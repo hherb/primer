@@ -1,41 +1,50 @@
 # Primer — Next Session Brief
 
 **Audience:** future Claude Code session continuing work on this repo.
-**Last updated:** 2026-12-19 (UTC): one code PR, the #474 follow-up (the open / resume / close saves now count in the save-failure streaks).
+**Last updated:** 2026-12-21 (UTC): one code PR, #325 stage 4 (a Stop silences voice-mode speech at once).
 
-**Open at close:** this session's PR (`fix/count-lifecycle-saves`), code + this brief in one PR. Nothing stacked under it; it merges straight onto `main`. No new issue.
+**Open at close:** this session's PR (`feat/voice-stop-clears-speaker`), code + this brief in one PR. Nothing stacked under it; it merges straight onto `main`. No new issue.
 
 **Since the last brief:**
-- **#494 and #495 are merged** (#495 was a CLAUDE.md wording fix after #492).
-- **No host-completable issue is open** (#260, #192, #170 need the owner or a device). The owner picked the #474 follow-up from item 4's optional list.
+- **#496 is merged** (the lifecycle saves count in the save-failure streaks).
+- **No host-completable issue is open** (#260, #192, #170 need the owner or a device). The owner picked #325 stage 4 from the optional list (old item 7).
+- **Upstream re-check:** `whisper-cpp-plus-sys` is still 0.1.5 with bindgen `^0.69`, so the vendor patch stays. No open Dependabot alert.
 
 ## What we shipped this session
 
 > SHAs are branch-tip commits as pushed; squash-merge gives new ones on `main`.
 
-### `2be7a23`: the lifecycle saves count in the save-failure streaks (#474 follow-up)
-- **The problem:** `open_session`, `resume_session` and `close_session` called the stores directly, so their refused saves were never counted. A store that refused only those, or a close that failed after two refused turns, raised no `SessionStorage` notice (the CLI and the GUI check once more after the close).
-- **The fix** (`primer-pedagogy/src/dialogue_manager/`):
-  - New `DialogueManager::save_learner(site)` in `turn/persist.rs`: the counted learner save (`learner_save_streak`); it clears `learner_dirty` on success and logs `site` on failure. `persist_turn` uses it too.
-  - `save_session` and `save_learner` are now `pub(in crate::dialogue_manager)`, and `lifecycle.rs` calls them for all six lifecycle saves (session + learner on open, resume, close).
-- **Tests** (`tests/lifecycle_tests.rs`, +3, all failed before the fix):
-  - `refused_lifecycle_session_saves_are_reported`: open + resume + close on a refusing session store raises the notice.
-  - `refused_lifecycle_learner_saves_are_reported`: the same for the learner store.
-  - `a_good_close_save_ends_the_streak`: after three refused turns, a good close save resets `session_save_streak`.
-- **Docs:** CLAUDE.md (the session-store notice sentence), `docs/devel/05-storage-and-sessions.md`, `06-classifiers-and-learner-model.md`, `08-testing-and-debugging.md`. README and ROADMAP do not describe this path.
+### `ce055a3`: a Stop silences voice-mode speech at once (#325 stage 4)
+- **The problem:** synthesis runs ahead of playback, so up to 5 s of audio sits in the speaker buffer. A Stop (the GUI's Stop button or Esc, End voice mode, the CLI's Ctrl+C) kept further sentences from being synthesised but let the buffer play out.
+- **Two more gaps, found while writing the tests:**
+  - A Stop pressed after the last sentence was queued (during the drain wait) was dropped as stale. This is the common case: the whole reply is usually synthesised before it has been heard.
+  - A reply that was complete before the 1.2 s hold (the whole-reply `speak` path) ignored the Stop button and the external stop altogether.
+- **The fix** (`primer-speech`):
+  - `LoopBackends.clear_speaker: Option<ClearSpeaker>` (`state_machine/types.rs`). `single_locale` sets `None`, so no call site changed.
+  - `speak.rs::end_of_turn` now takes the SPEAK result and the two press receivers. It calls the hook after the flush sentinel when a press cut the reply short, `select!`s on the presses during the drain wait (clearing on the first), and returns the late press as the outcome.
+  - `speak` goes through `say` like `speak_streaming` and returns a `SpeakOutcome`; `inner.rs` handles `Stopped` and `Cancelled` as for a streamed reply. `tts_markdown::tts_phrases` is no longer production code (its tests keep a local helper).
+  - `cpal_io.rs`: `SpeakerSink::discard_flag()` and `discard_if_requested`, called at the top of the three output callbacks. Only the consumer side of the ring buffer can drop samples, so the hook just sets a flag.
+  - `backends_common::make_clear_speaker`; the three cpal builders set the hook. Android has none (the OS plays the audio).
+- **Tests:**
+  - `state_machine/stream_tests.rs` +5, each run over a streamed and a whole reply: a cancel and an external stop between phrases (`flush`, `clear`, `drain` in that order; no further push), the same two during the drain (`flush`, `drain`, `clear`), and a finished reply (never cleared).
+  - `cpal_io/tests.rs` +1: `discard_if_requested_empties_the_buffer_once`.
+  - The whole-reply and the drain-wait tests failed before their fixes.
+- **Docs:** CLAUDE.md (the voice-loop and markdown bullets), `docs/devel/07-speech-and-voice-loop.md`, README (the voice-mode bullet), ROADMAP (the #325 line), the design note `docs/superpowers/specs/2026-11-25-stream-llm-into-tts-design.md`.
 
 ### Checks run
-- `cargo test --workspace`: 1640 passed, 0 failed (1637 + 3).
-- `cargo clippy --workspace --all-targets -D warnings`, rustdoc `-D warnings` on `primer-pedagogy`, fmt.
-- **Not run:** the feature arms (the change is in `primer-pedagogy`, which has no features), a real app run.
+- `cargo test --workspace`: 1640 passed, 0 failed (the new tests are behind `voice-loop` / `cpal`, so this count does not move).
+- `primer-speech` tests on five feature arms: `voice-loop` 162, `…,macos-native` 185, `…,macos-native-26` 212, `android-native,voice-loop` 198, the full Whisper + Piper + Supertonic arm 171. Clippy `-D warnings` on the same five.
+- `primer-cli --features speech` tests (40), `primer-gui --features speech --lib voice` (79); clippy on `primer-cli` (`speech`; `speech,macos-native`) and `primer-gui` (`speech`; `android-native`).
+- Workspace clippy, rustdoc `-D warnings` (workspace + six speech arms), fmt.
+- **Not run:** a real microphone or speaker. Nobody has heard this.
 
 ### Per-session sweep
 - **Inline-test detector:** clean.
-- **Oversized production files:** unchanged: `primer-speech/src/macos/stt.rs` 508, `primer-inference/src/cloud.rs` 503.
+- **Oversized production files:** unchanged: `primer-speech/src/macos/stt.rs` 508, `primer-inference/src/cloud.rs` 503. `cpal_io.rs` is now 494; split it before the next edit that grows it.
 
 ## What's next (concrete acceptance criteria)
 
-### 0. Merge this session's PR (`fix/count-lifecycle-saves`)
+### 0. Merge this session's PR (`feat/voice-stop-clears-speaker`)
 - **Acceptance:** every check passes; `cargo test (default features)` is the required one.
 
 ### 1. Sweep + inline-test detector: re-run EVERY session
@@ -61,10 +70,12 @@ Commands are in the resume block.
 - **Real children's recordings** are the proper test (the second half of #486's acceptance). None exist in the repo.
 
 ### 3. Hear #427 (+ #431, #432) on real hardware (owner)
-- **Desktop:** `cargo run -p primer-gui --features speech` → Voice mode → ask a two-sentence question. The first sentence should start ~1.2 s after you stop, while the bubble is still filling. Press Stop mid-reply: speech stops after the current phrase, and the next question still gets an answer (#423).
+- **Desktop:** `cargo run -p primer-gui --features speech` → Voice mode → ask a two-sentence question. The first sentence should start ~1.2 s after you stop, while the bubble is still filling. Press Stop mid-reply: speech stops at once (see "Stop silences at once" below), and the next question still gets an answer (#423).
 - **Also check:** "bye" ends voice mode with no reply. macOS-native CLI: still faster to first audio.
 - **#431:** a reply with a blank line between paragraphs should pause there instead of running on.
 - **#432:** mock coverage only (`tts_error_in_a_whole_reply_speak_reports_the_exit`). There is no easy on-device trigger: Piper loads the voice into memory at start, so changing the path or deleting the file mid-session never fails a running loop. If a real TTS error ever happens, the UI should leave voice mode with "Voice mode ended (error)".
+- **Stop silences at once (this session):** ask for a long answer ("tell me everything about the moon") and press Stop (or Esc) while it speaks. The voice should end within about a tenth of a second, at most after the sentence being synthesised, and the widget should go back to listening. Press Stop again after the last sentence has appeared in the bubble but while it is still being spoken: the same. Then ask a new question: it must be answered, and its first words must not be cut off or preceded by a scrap of the old reply.
+- **The same for "End voice mode"** and, in the CLI (`--speech`), for Ctrl+C: silence at once.
 - **Tune `MIN_THINK_HOLD`** (1.2 s) and `STREAM_TAIL_FLUSH_IDLE` (300 ms) if needed.
 - **Android (#260 checklist):** per-phrase speak + session-held `speaking` flag.
 
@@ -74,7 +85,8 @@ Commands are in the resume block.
   - **#475 follow-up:** the `--speech` stop is seen only at the voice loop's `select!` points; on the macOS-native build (current-thread runtime) a Ctrl+C during synchronous TTS synthesis takes effect when that phrase ends. Fine unless someone notices.
   - **#476 follow-up:** expose `call_timeout` (CLI flag + GUI setting) only if a slow local model needs more than 60 s.
   - **#481 follow-up:** upgrade the installed Tauri CLI to 2.13 (`cargo install tauri-cli --version 2.13.1 --locked`, owner's machine) and update the two docs that name 2.11.1 (`docs/devel/android-build-quickstart.md`, `docs/devel/android-test-apk-build.md`). Not needed: CLI 2.11.1 builds the APK against the 2.13.1 crate.
-- **Done this session:** the #474 follow-up (lifecycle saves counted).
+- **Done this session:** #325 stage 4 (old item 7).
+- **Done by #496:** the #474 follow-up (lifecycle saves counted).
 - **Done by #494:** the #480 follow-up (summary refresh last).
 - **Done by #490:** the `llama-cpp-2` bump.
 - **Done by #492:** the Gemma check. Gemma 4 loads and now answers (Jinja fallback); Ollama's gemma3 blobs still fail to load (recorded in ROADMAP #201).
@@ -94,9 +106,10 @@ Commands are in the resume block.
 - **Pills are not persisted:** a resumed session shows no pills on old replies. Persisting needs a per-turn column (a lookup table, per the schema rule).
 - **`cloud-preferred` mode** puts a pill on every reply. If that is noise, mark only replies the *non-preferred* leg served.
 
-### 7. #325 stage 4 (optional): `clear_speaker` hook
-- `LoopBackends` gets an optional `clear_speaker` that empties the ringbuf, so a Stop silences at once.
-- **Acceptance:** a mock test where a cancel between phrases calls `clear_speaker` before the drain hook. Owner call after item 3.
+### 7. Optional follow-ups to #325 stage 4 (owner call after item 3)
+- **A Stop during a blocking push.** `push_text` blocks while the speaker buffer is full (a reply longer than about 5 s of audio), so a press is seen only when the sentence being pushed fits. To end that wait too, let `push_all_with_bail` return early on the discard request.
+  - **Acceptance:** a `cpal_io` test where a full buffer plus a discard request makes the push return without writing the rest.
+- **Android.** `TextToSpeech` plays the audio itself, so a Stop still lets the current sentence finish. The Kotlin bridge would need a `stop()` call wired as `clear_speaker`. Device-gated (#260).
 
 ### 8. Manual first-run GUI check for PR #396 (owner)
 `mv ~/.primer/kb ~/.primer/kb.bak`, launch the GUI, Start new → Save & start; the button should count "… 0 / 91" upward.
@@ -124,7 +137,20 @@ Commands are in the resume block.
 ### Owner decisions needed
 - **None blocking.** Still to confirm from #488: the floor of -1.0, and dropping unclear speech instead of decoding it again.
 
-### This session (lifecycle saves counted)
+### This session (#325 stage 4: a Stop silences the speaker)
+- **Nobody has heard it.** The tests are mock-driven: they prove the order of the calls, and that the cpal callback's helper empties the buffer. The real callback path (flag set, buffer emptied at the next run, drain returning early) has not run with a sound device.
+- **A Stop during SPEAK now acts on that reply.** Before, a press during the drain wait or during a whole-reply SPEAK stayed queued and was dropped as stale before the next question. A child (or parent) who presses Stop late now cuts the last words off. That is the point of the button, but it is new behaviour.
+- **A cut-off reply is still recorded in full** when it was already generated: only the audio is cut. The session and the bubble keep the whole text. (A reply cut while it was still generating is dropped, as before, D4.)
+- **A Stop while the buffer is full waits for the current sentence** (item 7).
+- **Android still finishes the current sentence** (item 7).
+- **After a TTS error the queued audio still plays out.** Only a press clears.
+- **The clear is a request.** The cpal callback honours it at its next run (about 10 ms). If the output stream has died, the flag stays set; nothing reads it then.
+- **The flush sentinel runs before the clear.** If the buffer is full at that moment, the flush waits for room (about a quarter of a second of playback) before the clear lands.
+- **A second press of a double-click stays queued** and is dropped as stale before the next question (#423), as before.
+- **`speak` now returns `SpeakOutcome` and takes the two press receivers.** It is `pub(super)`, so nothing outside the state machine sees the change.
+- **`LoopBackends` has a new public field.** A struct literal outside this repo would need `clear_speaker: None`; in the repo only two tests build one by hand.
+
+### From #496 (merged; lifecycle saves counted)
 - **A failed close can now raise the notice after the session ended.** The CLI prints it as a `Warning:` after its last line; the GUI shows the banner on its post-close sidebar refresh. Intended: the close is the save that sets `ended_at`.
 - **The three analysis saves still share one streak** (unchanged): one of them failing alone can be hidden by the others.
 
@@ -287,7 +313,7 @@ Commands are in the resume block.
 ### From #424–#427 (merged)
 - **None of #425–#427 has been heard on real audio.** All checks are mock/stub-driven (item 3).
 - **#427: the hold is measured from the start of each LLM attempt** (just after STT finalize), not from the VAD `SpeechEnd`. With Whisper's finalize latency the effective silence before speech is a bit over 1.2 s.
-- **#427: a Stop mid-reply lets the ringbuf play out** (stage 4 would fix it). Stop is now checked before every phrase push, so no *further* phrase is synthesised.
+- **#427: a Stop mid-reply lets the ringbuf play out.** *Superseded by this session's PR: a Stop clears the speaker.* Stop is now checked before every phrase push, so no *further* phrase is synthesised.
 - **#427: `STREAM_TAIL_FLUSH_IDLE` is a heuristic.** A model that stalls >300 ms right after a `.` that isn't a sentence end ("3." before "14") gets a phrase break there; nothing is lost.
 - **#427: a cancelled streamed turn fires `on_response_complete`** (its chunks are already in a bubble); a cancel before SPEAK does not. Deliberate, but not pinned by a test.
 - **#427: a spoken-but-cut-off reply is not in the session (D4 A).** If the child replies to it, the LLM has no context for it. Revisit option B if device logs show it often.
@@ -416,6 +442,14 @@ Commands are in the resume block.
 
 ## Patterns to reuse, not reinvent
 
+- **Test the whole claim, not the brief's acceptance line (new, #325 stage 4):** the brief asked for one test ("a cancel between phrases calls `clear_speaker` before the drain hook"). Running the same assertion over the other reply path and at the other moment a press can arrive showed two cases where Stop did nothing at all. Loop a test over every path that reaches the code (`for script in [streamed_reply(), whole_reply()]`).
+- **An order-of-calls test (new):** give each hook a closure that pushes a `&'static str` into one shared `Vec` (`log("flush")`, `log("clear")`, `log("drain")`) and assert the whole vector. One assertion then covers "called", "not called" and "in this order".
+- **A mock wait that a missing fix cannot hang (new):** the mock drain waits for the clear with `tokio::time::timeout(QUEUED_AUDIO, cleared.notified())`. On the paused clock the timeout costs nothing, and without the fix the test fails on its assertion instead of hanging.
+- **A press from inside a synchronous call (new):** `PressAt` in `stream_tests.rs` now holds a `Box<dyn FnOnce() + Send>`, so a test can send the Stop button *or* the external stop (a oneshot, which a cloned `mpsc::Sender` could not stand in for) from inside push number N or from inside the drain hook.
+- **Do not put a paused-clock elapsed-time assertion around a scripted reply (new):** the script's own `Step::Sleep` advances the clock. Assert on the order of events instead.
+- **Clearing an SPSC ring buffer from the producer side (new):** not possible; set an `AtomicBool` the consumer callback swaps and acts on (`discard_if_requested`). Keep the callback helper a plain `fn` over `HeapCons` so it is tested without a device.
+- **Do not edit a file while a background gate compiles it (new):** two clippy steps of this session's gate saw the old test file and had to be re-run. Wait, or re-run every step that started before the edit.
+- **`ScheduleWakeup` is for `/loop` only:** a background command re-invokes the session by itself when it exits.
 - **Measure an issue's proposed fix before applying it (new, #488):** #486 proposed one line. A side-by-side probe (same clips, setting on and off, three decodes each through one reused state) showed the line alone left the bug in place, and showed the number that separates the cases.
 - **Whisper's own scores are readable (new, #488):** `WhisperState::full_get_token_data(segment, token)` returns `plog` (log-probability), `p` and `id` per token. Their mean over all tokens is the score whisper.cpp compares with `logprob_thold`.
 - **An example that calls only a `-sys`-backed crate may not link (new, #488):** `___clang_call_terminate` undefined. The C++ runtime comes in through `primer_speech`; add `use primer_speech as _;` to the example.
@@ -544,7 +578,7 @@ Commands are in the resume block.
 
 ```bash
 cd /Users/hherb/src/primer && git status --short && git checkout main && git pull --ff-only && git log --oneline -8 && gh pr list --state open
-# Open at close: fix/count-lifecycle-saves (this session's PR). If not merged yet: git checkout fix/count-lifecycle-saves
+# Open at close: feat/voice-stop-clears-speaker (this session's PR). If not merged yet: git checkout feat/voice-stop-clears-speaker
 S=/private/tmp/primer-scratch; mkdir -p "$S"   # or the session's scratchpad dir
 
 # === Oversized-file sweep + inline-test detector (re-verify EVERY session) ===
@@ -553,7 +587,13 @@ find crates -name '*.rs' -not -path '*/vendor/*' -not -name 'tests.rs' | xargs w
 for f in $(find crates -name '*.rs' -not -path '*/vendor/*' -not -name 'tests.rs' | xargs wc -l | awk '$1>500 && $2!="total"{print $2}'); do \
   awk '/#\[cfg\(test\)\]/{ln=NR} ln && NR==ln+1 && /^[[:space:]]*mod .*\{/{print FILENAME" inline mod @"NR}' "$f"; done
 
-# === Lifecycle saves counted (this session) ===
+# === #325 stage 4: a Stop silences the speaker (this session) ===
+~/.cargo/bin/cargo test -p primer-speech --features voice-loop --lib -- clears_the_speaker does_not_clear_the_speaker   # 5 tests
+~/.cargo/bin/cargo test -p primer-speech --features cpal --lib discard_if_requested                                   # 1 test
+~/.cargo/bin/cargo test -p primer-speech --features voice-loop --lib stream_tests                                     # 18 tests
+# If a speech build fails with "'math.h' file not found": ~/.cargo/bin/cargo clean -p espeak-rs-sys
+
+# === Lifecycle saves counted (#496) ===
 ~/.cargo/bin/cargo test -p primer-pedagogy --lib lifecycle_tests   # 21 tests (+3: refused_lifecycle_*, a_good_close_save_ends_the_streak)
 
 # === Summary refresh last (#494) ===
@@ -675,6 +715,6 @@ for spec in "-p primer-speech --features voice-loop,silero,whisper,piper,cpal,su
 
 ## Reporting back
 
-- **This session:** when the session database refuses the saves made when a session opens, resumes or closes, the Primer now reports it, like it already did for the saves after each turn. Before, a database that failed only there stayed silent.
+- **This session:** in voice mode, pressing Stop (or Esc, or ending voice mode, or Ctrl+C in the terminal) now silences the Primer at once. Before, it finished speaking whatever was already queued, up to five seconds, and in two cases the press did nothing at all: after the last sentence was queued, and during a short reply.
 - **To merge:** this session's PR. Nothing else is open.
-- **Nothing needed from you.** Items 2–3 (voice and banner checks in the real app) are still open.
+- **Needed from you:** listen to it once (item 3, "Stop silences at once"). Everything so far is tested with mocks only.
