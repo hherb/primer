@@ -1,6 +1,6 @@
 # Stream LLM deltas into TTS (issue #325) — design note
 
-**Status:** stages 1–3 implemented (#425, #426, #427); stage 4 (optional `clear_speaker`) not started. Owner decisions (2026-11-25): D1 hold of 1200 ms (`MIN_THINK_HOLD`, to tune on device), D2 quit check before the LLM, D3 accept, D4 option A.
+**Status:** stages 1–3 implemented (#425, #426, #427); stage 4 (`clear_speaker`) implemented 2026-12-21. Owner decisions (2026-11-25): D1 hold of 1200 ms (`MIN_THINK_HOLD`, to tune on device), D2 quit check before the LLM, D3 accept, D4 option A.
 **Date:** 2026-11-25
 
 ## Problem
@@ -41,7 +41,7 @@ The voice loop's LATENT_THINK step (`voice_loop/state_machine/inner.rs`) awaits 
 
    **Every exit from a started SPEAK runs the end-of-turn tail.** A cancel, an `external_stop`, an error and a normal finish all do the same: flush sentinel, then drain hook, then clear `is_speaking`, then drain stale VAD events. Only then does the loop go back to LISTEN (or exit). `is_speaking` is already true by then, so a bare `continue 'outer` would leave the mic gated forever. Clearing it before the drain would let the speaker tail be transcribed as the next child turn, the self-conversation bug the gate exists to prevent.
 
-   Samples already in the speaker ringbuf still play out, because there is no "clear speaker" hook. Adding one (`LoopBackends` gets an optional `clear_speaker` that empties the ringbuf) is a separate, optional step; it is not needed for the latency win.
+   Samples already in the speaker ringbuf still play out, because there is no "clear speaker" hook. Adding one (`LoopBackends` gets an optional `clear_speaker` that empties the ringbuf) is a separate, optional step; it is not needed for the latency win. *Done in stage 4:* the end-of-turn tail calls the hook after the flush sentinel when a press cut the reply short, and it also watches for a press during the drain wait. The whole-reply `speak` path checks for a press before every phrase too.
 
 ## Owner decisions
 
@@ -77,7 +77,7 @@ The voice loop's LATENT_THINK step (`voice_loop/state_machine/inner.rs`) awaits 
      - A mid-stream error after one spoken phrase speaks that phrase plus `FALLBACK_LINE`.
      - A cancel between phrases stops further `push_text` calls, and `is_speaking` is cleared only after the drain hook has run.
      - A D2 test: a quit phrase never reaches the responder.
-4. **Optional: a `clear_speaker` hook** for an immediate stop.
+4. **Optional: a `clear_speaker` hook** for an immediate stop. Done: see point 4 of the design above.
 
 ## Not in scope
 

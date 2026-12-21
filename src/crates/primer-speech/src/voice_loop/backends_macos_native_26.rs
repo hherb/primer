@@ -25,7 +25,8 @@ use primer_core::speech::{StreamingTextToSpeech, VadEvent, VoiceProfile};
 
 use crate::Resampler;
 use crate::voice_loop::backends_common::{
-    ChannelStt, LocalBackends, MicPipeline, SpeakerPipeline, make_drain_hook, make_on_audio,
+    ChannelStt, LocalBackends, MicPipeline, SpeakerPipeline, make_clear_speaker, make_drain_hook,
+    make_on_audio,
 };
 use crate::voice_loop::{LoopBackends, VAD_EVENT_CHANNEL_CAPACITY};
 
@@ -184,7 +185,7 @@ pub async fn build_local_backends_macos_native_26(
     // The `voice` profile is supplied by the caller. MacosTextToSpeech
     // ignores VoiceProfile and selects the voice from its own locale —
     // same as the sibling.
-    let backends = LoopBackends::single_locale(
+    let mut backends = LoopBackends::single_locale(
         Arc::new(ChannelStt {
             rx: Arc::new(std::sync::Mutex::new(transcript_rx)),
         }),
@@ -193,6 +194,7 @@ pub async fn build_local_backends_macos_native_26(
         locale,
     );
     backends.ensure_active_locale_coverage()?;
+    backends.clear_speaker = Some(make_clear_speaker(speaker_pipeline.spk.discard_flag()));
 
     // ── on_audio closure + drain hook ───────────────────────────
     let on_audio = make_on_audio(

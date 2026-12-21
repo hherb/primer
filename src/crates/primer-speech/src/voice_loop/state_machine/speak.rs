@@ -15,7 +15,7 @@ use primer_core::speech::{SynthesisEvent, SynthesisSession, VadEvent};
 
 use crate::phrase_split::PhraseSplitter;
 use crate::voice_loop::observer::{LoopObserver, VoiceState};
-use crate::voice_loop::tts_markdown::{raw_phrases, tts_phrase, tts_phrases};
+use crate::voice_loop::tts_markdown::{raw_phrases, tts_phrase};
 
 use super::think::to_inference_error;
 use super::{DrainHook, FALLBACK_LINE, FALLBACK_SEPARATOR, LoopBackends};
@@ -28,7 +28,7 @@ pub(super) struct SpeakIo<'a> {
     pub is_speaking: &'a Option<Arc<AtomicBool>>,
 }
 
-/// How a streamed SPEAK ended.
+/// How a SPEAK ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SpeakOutcome {
     /// The reply (or the fallback after an error) was spoken in full.
@@ -87,10 +87,40 @@ fn open_tts(backends: &LoopBackends) -> Result<(Box<dyn SynthesisSession>, usize
 /// events. Skipping it would leave the mic gated forever; un-gating
 /// before the drain would let the speaker tail be transcribed as the
 /// next child turn.
-async fn end_of_turn(io: &mut SpeakIo<'_>, events: &mut tokio::sync::mpsc::Receiver<VadEvent>) {
+///
+/// A press empties the speaker ([`LoopBackends::clear_speaker`], #325
+/// stage 4) so the queued audio is not played out: at once when `result`
+/// says a press already cut the reply short, else as soon as one arrives
+/// during the drain wait. Synthesis runs ahead of playback, so that wait
+/// is where most of a reply is heard. Returns `result`, with a press from
+/// the drain wait in place of `Finished`.
+async fn end_of_turn(
+    result: Result<SpeakOutcome>,
+    backends: &LoopBackends,
+    io: &mut SpeakIo<'_>,
+    events: &mut tokio::sync::mpsc::Receiver<VadEvent>,
+    external_stop: &mut Pin<&mut tokio::sync::oneshot::Receiver<()>>,
+    cancel_response: &mut tokio::sync::mpsc::Receiver<()>,
+) -> Result<SpeakOutcome> {
     // Flush sentinel: empty Vec signals on_audio to drain any
     // resampler-leftover tail. Mock callbacks no-op on empty input.
     (io.on_committed_audio)(Vec::new());
+    let clear = || {
+        if let Some(clear) = backends.clear_speaker.as_ref() {
+            clear();
+        }
+    };
+    let mut pressed = match result {
+        Ok(SpeakOutcome::Cancelled | SpeakOutcome::Stopped) => true,
+        // After a TTS error the queue plays out, as before.
+        Ok(SpeakOutcome::Finished) | Err(_) => false,
+    };
+    // After the flush, not before: the resampler tail belongs to the
+    // cut-off reply and must not play either.
+    if pressed {
+        clear();
+    }
+    let mut late = None;
     // Wait for cpal to actually empty the speaker ringbuf
     // before clearing the mic gate. Going through `spawn_blocking`
     // (in the hook the caller wired) keeps this off the tokio
@@ -99,7 +129,22 @@ async fn end_of_turn(io: &mut SpeakIo<'_>, events: &mut tokio::sync::mpsc::Recei
     // heuristic sleep — exact instead of "fixed margin that's
     // too short on slow hardware and too long on fast hardware".
     if let Some(hook) = io.wait_for_speaker_drain.as_mut() {
-        hook().await;
+        let drain = hook();
+        tokio::pin!(drain);
+        loop {
+            tokio::select! {
+                biased;
+                // A dropped stop sender counts as a stop, as in `say`.
+                _ = &mut *external_stop, if !pressed => late = Some(SpeakOutcome::Stopped),
+                Some(()) = cancel_response.recv(), if !pressed => {
+                    late = Some(SpeakOutcome::Cancelled);
+                }
+                () = &mut drain => break,
+            }
+            // Only a press arm gets here; the drain now ends quickly.
+            pressed = true;
+            clear();
+        }
     }
     if let Some(flag) = io.is_speaking.as_ref() {
         flag.store(false, Ordering::SeqCst);
@@ -115,20 +160,25 @@ async fn end_of_turn(io: &mut SpeakIo<'_>, events: &mut tokio::sync::mpsc::Recei
     // delayed by ~32 ms at worst. Acceptable for the no-barge-in
     // model.
     while events.try_recv().is_ok() {}
+    result.map(|outcome| late.unwrap_or(outcome))
 }
 
 /// SPEAK for a reply that is already complete: one markdown-stripped
 /// phrase per `push_text` (#325 stage 2). The text shown to the user
-/// keeps the markdown; only the audio input is stripped.
+/// keeps the markdown; only the audio input is stripped. Stop and cancel
+/// are checked before every phrase and during the drain wait, as in
+/// [`speak_streaming`].
 pub(super) async fn speak<O: LoopObserver>(
     accumulated: &str,
     backends: &LoopBackends,
     io: &mut SpeakIo<'_>,
     events: &mut tokio::sync::mpsc::Receiver<VadEvent>,
     observer: &mut O,
-) -> Result<()> {
+    mut external_stop: Pin<&mut tokio::sync::oneshot::Receiver<()>>,
+    cancel_response: &mut tokio::sync::mpsc::Receiver<()>,
+) -> Result<SpeakOutcome> {
     begin(io, observer);
-    let result = (|| -> Result<()> {
+    let result = (|| -> Result<SpeakOutcome> {
         let (mut session, silence) = open_tts(backends)?;
         let on_committed_audio = &mut *io.on_committed_audio;
         let mut on_event = |event: SynthesisEvent| match event {
@@ -190,13 +240,28 @@ pub(super) async fn speak<O: LoopObserver>(
         //   itself requires either calling `NSApplicationMain` or a
         //   GCD-main pump — see the `run_tokio_on_main` doc-comment
         //   in `primer-cli/src/main.rs`).
-        for phrase in tts_phrases(accumulated) {
-            session.push_text(&phrase, &mut on_event)?;
+        // A press drops the session without `finalize`.
+        if let Some(pressed) = say(
+            &raw_phrases(accumulated),
+            &mut session,
+            &mut on_event,
+            &mut external_stop,
+            cancel_response,
+        )? {
+            return Ok(pressed);
         }
-        session.finalize(&mut on_event)
+        session.finalize(&mut on_event)?;
+        Ok(SpeakOutcome::Finished)
     })();
-    end_of_turn(io, events).await;
-    result
+    end_of_turn(
+        result,
+        backends,
+        io,
+        events,
+        &mut external_stop,
+        cancel_response,
+    )
+    .await
 }
 
 /// SPEAK while the reply is still being generated (#325 stage 3).
@@ -213,7 +278,8 @@ pub(super) async fn speak<O: LoopObserver>(
 /// closes.
 ///
 /// Stop and cancel are checked before every phrase; either drops the
-/// session without `finalize`. An LLM error speaks the held partial
+/// session without `finalize`, and the end-of-turn tail then clears the
+/// speaker, so phrases already queued are not played out. An LLM error speaks the held partial
 /// sentence, then *appends* `FALLBACK_LINE` to what was already spoken
 /// (the spoken prefix is not recorded in the session: owner decision
 /// D4). Every exit, a TTS error included, runs the end-of-turn tail.
@@ -313,8 +379,15 @@ pub(super) async fn speak_streaming<O: LoopObserver, F: Future<Output = Result<S
         Ok::<_, PrimerError>(outcome)
     }
     .await;
-    end_of_turn(io, events).await;
-    result
+    end_of_turn(
+        result,
+        backends,
+        io,
+        events,
+        &mut external_stop,
+        cancel_response,
+    )
+    .await
 }
 
 /// Push `phrases` one `push_text` each, re-reading Stop and cancel before

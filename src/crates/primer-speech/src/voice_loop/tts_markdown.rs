@@ -3,9 +3,9 @@
 //!
 //! Extracted verbatim from `state_machine.rs` so the markdown-stripping
 //! logic (and its characterisation tests) lives next to nothing but
-//! itself — SPEAK calls [`tts_phrases`] on a finished reply (it splits
-//! and runs [`strip_markdown_for_tts`] on each phrase) and [`tts_phrase`]
-//! on each phrase of a streamed one. Keeping this a
+//! itself — SPEAK splits a finished reply with [`raw_phrases`] and runs
+//! [`tts_phrase`] (which calls [`strip_markdown_for_tts`]) on each
+//! phrase, as it does on each phrase of a streamed one. Keeping this a
 //! leaf of pure functions also keeps the state machine files under the
 //! 500-line-ish guideline.
 
@@ -66,22 +66,9 @@ pub(super) fn strip_markdown_for_tts(text: &str) -> String {
     out
 }
 
-/// Split a reply into the phrases SPEAK pushes, one `push_text` each
-/// (#325 stage 2), using the same [`PhraseSplitter`] the TTS backends use.
-/// Each phrase is markdown-stripped and ends in [`PHRASE_BREAK`], so the
-/// backend's own splitter completes it on that push even with no
-/// terminator: a trailing space would hold an unterminated phrase and
-/// glue it to the next one (#430). Stripping per
-/// phrase means an emphasis pair spanning two sentences stays unmatched
-/// and its markers are spoken (owner decision D3).
-pub(super) fn tts_phrases(text: &str) -> Vec<String> {
-    raw_phrases(text)
-        .iter()
-        .filter_map(|p| tts_phrase(p))
-        .collect()
-}
-
-/// `text` split into trimmed phrases, unstripped, tail included.
+/// `text` split into trimmed phrases, unstripped, tail included, using
+/// the same [`PhraseSplitter`] the TTS backends use. SPEAK pushes each
+/// one through [`tts_phrase`], one `push_text` each (#325 stage 2).
 pub(super) fn raw_phrases(text: &str) -> Vec<String> {
     let mut splitter = PhraseSplitter::new();
     let mut phrases = splitter.push(text);
@@ -90,7 +77,12 @@ pub(super) fn raw_phrases(text: &str) -> Vec<String> {
 }
 
 /// One splitter phrase as SPEAK pushes it: markdown-stripped and ending
-/// in [`PHRASE_BREAK`], or `None` when nothing speakable is left.
+/// in [`PHRASE_BREAK`], or `None` when nothing speakable is left. The
+/// break makes the backend's own splitter complete the phrase on that
+/// push even with no terminator: a trailing space would hold an
+/// unterminated phrase and glue it to the next one (#430). Stripping per
+/// phrase means an emphasis pair spanning two sentences stays unmatched
+/// and its markers are spoken (owner decision D3).
 pub(super) fn tts_phrase(phrase: &str) -> Option<String> {
     let stripped = strip_markdown_for_tts(phrase);
     (!stripped.trim().is_empty()).then(|| stripped + PHRASE_BREAK)
@@ -145,7 +137,15 @@ fn find_paired_marker(
 
 #[cfg(test)]
 mod tests {
-    use super::{strip_markdown_for_tts, tts_phrases};
+    use super::{raw_phrases, strip_markdown_for_tts, tts_phrase};
+
+    /// What SPEAK pushes for a whole reply.
+    fn tts_phrases(text: &str) -> Vec<String> {
+        raw_phrases(text)
+            .iter()
+            .filter_map(|p| tts_phrase(p))
+            .collect()
+    }
 
     #[test]
     fn tts_phrases_splits_strips_and_appends_a_phrase_break() {

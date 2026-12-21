@@ -196,8 +196,25 @@ async fn run_loop_body<O: LoopObserver>(
         transcripts.push(transcript_so_far);
 
         // ── SPEAK ─────────────────────────────────────────────────────
-        if !accumulated.is_empty() {
-            speak(&accumulated, &backends, &mut io, &mut events, observer).await?;
+        let outcome = if accumulated.is_empty() {
+            SpeakOutcome::Finished
+        } else {
+            speak(
+                &accumulated,
+                &backends,
+                &mut io,
+                &mut events,
+                observer,
+                external_stop.as_mut(),
+                &mut cancel_response,
+            )
+            .await?
+        };
+        // As for a streamed reply (`Think::Spoke` above).
+        if outcome == SpeakOutcome::Stopped {
+            observer.on_state_change(VoiceState::Exit, None);
+            observer.on_exit(ExitReason::UserStop);
+            return Ok(transcripts);
         }
 
         // Always fire on_response_complete at the end of a turn, even
@@ -209,6 +226,9 @@ async fn run_loop_body<O: LoopObserver>(
             primer_turn_index,
         });
         primer_turn_index += 1;
+        if outcome == SpeakOutcome::Cancelled {
+            observer.on_state_change(VoiceState::Listen, Some("user_cancel"));
+        }
     }
 
     // Outer loop exited via `events.recv()` returning None (channel

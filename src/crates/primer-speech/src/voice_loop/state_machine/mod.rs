@@ -13,8 +13,8 @@ mod types;
 
 pub use entry::{run_loop, run_loop_borrowed, run_loop_borrowed_until};
 pub use types::{
-    DrainHook, LoopBackends, LoopConfig, LoopHandle, Responder, VAD_EVENT_CHANNEL_CAPACITY,
-    VoiceLoopError,
+    ClearSpeaker, DrainHook, LoopBackends, LoopConfig, LoopHandle, Responder,
+    VAD_EVENT_CHANNEL_CAPACITY, VoiceLoopError,
 };
 
 /// Spoken when the LLM call fails (rate limit, network, etc.). Goes

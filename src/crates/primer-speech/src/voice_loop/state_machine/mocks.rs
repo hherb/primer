@@ -1390,6 +1390,7 @@ fn ensure_active_locale_coverage_errors_when_tts_missing() {
         tts_by_locale: std::collections::HashMap::new(),
         voice_by_locale: std::collections::HashMap::new(),
         active_locale: primer_core::i18n::Locale::German,
+        clear_speaker: None,
     };
     let err = backends.ensure_active_locale_coverage().unwrap_err();
     let msg = format!("{err}");
@@ -1422,6 +1423,7 @@ fn ensure_active_locale_coverage_errors_when_only_voice_missing() {
         tts_by_locale,
         voice_by_locale: std::collections::HashMap::new(),
         active_locale: primer_core::i18n::Locale::English,
+        clear_speaker: None,
     };
     let err = backends.ensure_active_locale_coverage().unwrap_err();
     let msg = format!("{err}");
