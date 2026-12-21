@@ -572,7 +572,7 @@ dismiss control. Remaining: pedagogy/answer-quality tuning on the 4B NPU model.
 
 ## Building the macOS DMG
 
-Produces a signed and notarized `.dmg` for the desktop GUI, ready to hand to evaluators with no Gatekeeper friction. Apple Silicon only.
+Produces a signed and notarized `.dmg` for the desktop GUI, ready to hand to evaluators with no Gatekeeper friction. Voice mode is included, with both the Whisper + Piper and the macOS-native speech engines (choose in Settings → Speech). Apple Silicon only.
 
 **One-time prerequisites:**
 
@@ -596,7 +596,7 @@ Produces a signed and notarized `.dmg` for the desktop GUI, ready to hand to eva
 
 Output: `src/target/aarch64-apple-darwin/release/bundle/dmg/Primer_0.1.0_aarch64.dmg`. Notarization typically takes 3–10 minutes; the script blocks until stapling completes.
 
-**Installing on an evaluator's Mac:** double-click the DMG, drag `Primer.app` to Applications, launch — no Gatekeeper warning expected. The notary stamp is stapled to the bundle so Gatekeeper accepts it offline.
+**Installing on an evaluator's Mac:** double-click the DMG, drag `Primer.app` to Applications, launch — no Gatekeeper warning expected. The notary stamp is stapled to both the app and the DMG, so Gatekeeper accepts it offline.
 
 **Updating the app icon:** the source is [assets/curious_childs_primer_icon.png](assets/curious_childs_primer_icon.png). Regenerate the full set with:
 ```bash

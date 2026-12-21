@@ -18,7 +18,9 @@ cd src
 ~/.cargo/bin/cargo tauri build --features "primer-gui/speech primer-gui/macos-native"
 ```
 
-The resulting `.dmg` is in `target/release/bundle/dmg/`.
+The resulting `.dmg` is in `target/release/bundle/dmg/`. For a notarized
+installer to hand out, run `scripts/build-dmg.sh` instead; it enables the
+same features.
 
 ## First run
 

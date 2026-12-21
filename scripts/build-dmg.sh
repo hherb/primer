@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build a signed and notarized macOS DMG for primer-gui.
+# Build a signed and notarized macOS DMG for primer-gui, with voice mode
+# (Whisper + Piper and the macOS-native speech engines).
 #
 # Prerequisites:
 #   - rustup-installed cargo at ~/.cargo/bin/cargo
@@ -106,13 +107,24 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 gui_crate="$repo_root/src/crates/primer-gui"
 
 cd "$gui_crate"
-"$HOME/.cargo/bin/cargo" tauri build --bundles dmg --target aarch64-apple-darwin
+"$HOME/.cargo/bin/cargo" tauri build --bundles dmg --target aarch64-apple-darwin \
+    --features speech,macos-native
 
 dmg_path="$repo_root/src/target/aarch64-apple-darwin/release/bundle/dmg/Primer_0.1.0_aarch64.dmg"
 if [ ! -f "$dmg_path" ]; then
     echo "error: expected DMG not produced at $dmg_path" >&2
     exit 1
 fi
+
+# Tauri notarizes and staples only the .app; the image around it needs its
+# own ticket. A rejected submission has no ticket, so stapling then fails.
+if [ $path_a -eq 1 ]; then
+    notary_auth=(--apple-id "$APPLE_ID_VAL" --password "$APPLE_PASSWORD_VAL" --team-id "$APPLE_TEAM_ID_VAL")
+else
+    notary_auth=(--key "$APPLE_API_KEY_PATH_VAL" --key-id "$APPLE_API_KEY_VAL" --issuer "$APPLE_API_ISSUER_VAL")
+fi
+xcrun notarytool submit "$dmg_path" "${notary_auth[@]}" --wait
+xcrun stapler staple "$dmg_path"
 
 echo
 echo "Built and notarized: $dmg_path"
