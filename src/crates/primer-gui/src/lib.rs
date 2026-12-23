@@ -67,21 +67,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         paths::set_packaged_seed_dir_if_present();
         // Must run before Tauri spawns any worker threads — `set_var` is
         // unsafe under concurrent libc-getenv on Unix. The Piper TTS in
-        // voice mode needs the system `espeak-ng-data` directory; without
+        // voice mode needs a complete `espeak-ng-data` directory; without
         // it, phoneme lookup fails at synthesis time (the `espeak-rs-sys`
         // bundled subset ships without `phontab` and other core files).
-        // Mirrors the CLI's `probe_espeak_ng_data` at primer-cli/src/main.rs.
-        //
-        // Skipped when `macos-native` is active: the macOS-native path uses
-        // AVSpeechSynthesizer (not Piper), so espeak-ng is structurally unused
-        // and the warning would be unactionable noise for evaluators.
-        #[cfg(all(
-            feature = "speech",
-            not(all(
-                target_os = "macos",
-                any(feature = "macos-native", feature = "macos-native-26")
-            ))
-        ))]
+        // Runs on `macos-native` builds too: Piper stays selectable there,
+        // and is the default.
+        #[cfg(feature = "speech")]
         probe_espeak_ng_data();
 
         let home = resolve_home();
@@ -175,31 +166,20 @@ fn init_tracing() {
     }
 }
 
-/// Probe common system locations for an `espeak-ng-data` directory and
-/// set `PIPER_ESPEAKNG_DATA_DIRECTORY` to the parent of the first complete
-/// one found. `espeak-rs-sys` ships an incomplete subset (missing `phontab`
-/// and other core files); without a system install Piper's phonemizer
-/// fails. Skipped if the env var is already set externally.
+/// Set `PIPER_ESPEAKNG_DATA_DIRECTORY` to the parent of the first complete
+/// `espeak-ng-data` directory found: the copy inside the `.app` bundle
+/// (the installer ships one), then the common system locations.
+/// `espeak-rs-sys` ships an incomplete subset (missing `phontab` and other
+/// core files); without a complete copy Piper's phonemizer fails. Skipped
+/// if the env var is already set externally.
 ///
 /// MUST run before Tauri (and any tokio runtime threads) start.
 /// `set_var` is `unsafe` because concurrent `getenv` from any other
 /// thread is UB on Unix libc. Called from the synchronous prefix of
 /// [`run`] before the Tauri builder kicks off any worker thread.
 ///
-/// Mirrors `primer-cli/src/main.rs::probe_espeak_ng_data` byte-for-byte
-/// except for the verbose flag — the GUI logs hits via `tracing::info!`
-/// instead of stderr.
-///
-/// Not compiled when `macos-native` is active — espeak-ng is unused on that
-/// path (AVSpeechSynthesizer does its own phonemisation) and the warning
-/// would be unactionable noise for evaluators.
-#[cfg(all(
-    feature = "speech",
-    not(all(
-        target_os = "macos",
-        any(feature = "macos-native", feature = "macos-native-26")
-    ))
-))]
+/// The system locations mirror `primer-cli/src/main.rs::probe_espeak_ng_data`.
+#[cfg(feature = "speech")]
 fn probe_espeak_ng_data() {
     if std::env::var_os("PIPER_ESPEAKNG_DATA_DIRECTORY").is_some() {
         return;
@@ -209,27 +189,34 @@ fn probe_espeak_ng_data() {
         "/usr/local/share",    // macOS Intel / generic
         "/usr/share",          // Linux (apt/dnf install espeak-ng-data)
     ];
-    for parent in ESPEAK_PARENT_CANDIDATES {
-        let probe = std::path::Path::new(parent).join("espeak-ng-data/phontab");
-        if probe.is_file() {
-            tracing::info!(
-                target: "primer-gui::startup",
-                "found espeak-ng-data under {parent}; setting PIPER_ESPEAKNG_DATA_DIRECTORY"
-            );
-            // SAFETY: we are running before the Tauri builder (and any
-            // tokio runtime, worker threads, or third-party library
-            // threads) have been started. No other thread can be
-            // calling getenv concurrently, so this `set_var` is sound.
-            unsafe {
-                std::env::set_var("PIPER_ESPEAKNG_DATA_DIRECTORY", parent);
-            }
-            return;
+    let found = std::env::current_exe()
+        .ok()
+        .and_then(|exe| paths::resolve_packaged_espeak_parent(&exe))
+        .or_else(|| {
+            ESPEAK_PARENT_CANDIDATES
+                .iter()
+                .map(PathBuf::from)
+                .find(|parent| parent.join("espeak-ng-data/phontab").is_file())
+        });
+    if let Some(parent) = found {
+        tracing::info!(
+            target: "primer-gui::startup",
+            "found espeak-ng-data under {}; setting PIPER_ESPEAKNG_DATA_DIRECTORY",
+            parent.display()
+        );
+        // SAFETY: we are running before the Tauri builder (and any
+        // tokio runtime, worker threads, or third-party library
+        // threads) have been started. No other thread can be
+        // calling getenv concurrently, so this `set_var` is sound.
+        unsafe {
+            std::env::set_var("PIPER_ESPEAKNG_DATA_DIRECTORY", parent);
         }
+        return;
     }
     tracing::warn!(
         target: "primer-gui::startup",
-        "no system espeak-ng-data found under {ESPEAK_PARENT_CANDIDATES:?}; \
-         Piper TTS will fail at synthesis time. Install via `brew install espeak-ng` \
-         (macOS) or `apt install espeak-ng-data` (Linux)."
+        "no espeak-ng-data found in the app or under {ESPEAK_PARENT_CANDIDATES:?}; \
+         Piper TTS (not the other engines) will fail at synthesis time. Install via \
+         `brew install espeak-ng` (macOS) or `apt install espeak-ng-data` (Linux)."
     );
 }

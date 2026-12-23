@@ -6,8 +6,8 @@ Whisper + Piper stack. Recommended for macOS evaluators.
 
 ## What you get
 
-- Zero external dependencies. No `brew install espeak-ng`. No first-run
-  model downloads (saves ~570 MB).
+- Zero external dependencies. No `brew install espeak-ng`. No speech-model
+  downloads (saves ~530 MB).
 - Native Apple voices: Samantha (en-US) and Anna (de-DE) at minimum.
 - Strictly on-device. Audio never leaves your computer.
 
@@ -20,11 +20,14 @@ cd src
 
 The resulting `.dmg` is in `target/release/bundle/dmg/`. For a notarized
 installer to hand out, run `scripts/build-dmg.sh` instead; it enables the
-same features.
+same features, and adds the espeak-ng data so Piper works too.
 
 ## First run
 
-On first entry to Voice mode, macOS will ask for two permissions:
+The app starts on Whisper + Piper. Before turning on Voice mode, open
+**Settings → Speech** and set both engines to **macOS Native**.
+
+On first entry to Voice mode, macOS will then ask for two permissions:
 
 1. **Microphone** — required to hear you.
 2. **Speech recognition** — required to turn your voice into text on-device.
@@ -36,8 +39,8 @@ Both must be granted. If you accidentally deny either, re-enable under
 
 The German on-device speech recognition model is not pre-installed on
 all macOS systems. If voice mode fails to start with locale `de` and
-the logs show "on-device recognition unavailable for `de-DE`", install
-the model:
+the logs show "on-device speech recognition is not available for locale
+de-DE on this device", install the model:
 
 **System Settings → Keyboard → Dictation → Languages → +** → choose
 German (Germany). The download completes in a few minutes.

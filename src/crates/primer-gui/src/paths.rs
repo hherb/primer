@@ -125,10 +125,9 @@ pub fn compose_adsp_library_path(native_lib_dir: &Path) -> String {
     parts.join(";")
 }
 
-/// If the current executable is running inside a macOS `.app` bundle,
-/// resolve the directory under `Contents/Resources/` that holds the
-/// bundled seed `*.jsonl` files. Returns `None` otherwise.
-pub fn resolve_packaged_seed_dir(exe_path: &Path) -> Option<PathBuf> {
+/// `Contents/Resources/` of the macOS `.app` bundle the executable runs
+/// from. Returns `None` outside a bundle.
+fn packaged_resources_dir(exe_path: &Path) -> Option<PathBuf> {
     let canonical = exe_path.canonicalize().ok()?;
     let macos_dir = canonical.parent()?;
     if macos_dir.file_name()? != "MacOS" {
@@ -139,10 +138,21 @@ pub fn resolve_packaged_seed_dir(exe_path: &Path) -> Option<PathBuf> {
         return None;
     }
     let resources = contents_dir.join("Resources");
-    if !resources.is_dir() {
-        return None;
-    }
-    find_jsonl_dir(&resources, 0, 8)
+    resources.is_dir().then_some(resources)
+}
+
+/// If the current executable is running inside a macOS `.app` bundle,
+/// resolve the directory under `Contents/Resources/` that holds the
+/// bundled seed `*.jsonl` files. Returns `None` otherwise.
+pub fn resolve_packaged_seed_dir(exe_path: &Path) -> Option<PathBuf> {
+    find_jsonl_dir(&packaged_resources_dir(exe_path)?, 0, 8)
+}
+
+/// The `.app` bundle's `Contents/Resources/` when it holds a complete
+/// `espeak-ng-data` (`scripts/build-dmg.sh` puts it there, because an
+/// evaluator's Mac has no Homebrew copy). Returns `None` otherwise.
+pub fn resolve_packaged_espeak_parent(exe_path: &Path) -> Option<PathBuf> {
+    packaged_resources_dir(exe_path).filter(|dir| dir.join("espeak-ng-data/phontab").is_file())
 }
 
 /// If we can resolve a packaged seed dir from the current executable,

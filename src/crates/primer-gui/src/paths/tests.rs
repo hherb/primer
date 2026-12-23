@@ -282,3 +282,25 @@ fn write_seed_files_reextracts_when_corpus_changes() {
 
     std::fs::remove_dir_all(&tmp).unwrap();
 }
+
+#[test]
+fn packaged_espeak_parent_needs_a_bundle_with_complete_data() {
+    let tmp = TempDir::new().unwrap();
+    let contents = tmp.path().join("Primer.app/Contents");
+    let exe = contents.join("MacOS/primer-gui");
+    let data = contents.join("Resources/espeak-ng-data");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::create_dir_all(&data).unwrap();
+    fs::write(&exe, b"").unwrap();
+    // The incomplete subset `espeak-rs-sys` ships has no `phontab`.
+    assert_eq!(resolve_packaged_espeak_parent(&exe), None);
+
+    fs::write(data.join("phontab"), b"").unwrap();
+    let parent = resolve_packaged_espeak_parent(&exe).unwrap();
+    assert!(parent.join("espeak-ng-data/phontab").is_file());
+
+    // The same data beside an executable outside a bundle is not ours.
+    let bare = tmp.path().join("primer-gui");
+    fs::write(&bare, b"").unwrap();
+    assert_eq!(resolve_packaged_espeak_parent(&bare), None);
+}
