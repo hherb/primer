@@ -350,7 +350,7 @@ sudo apt install espeak-ng-data
 sudo dnf install espeak-ng-data
 ```
 
-At startup, a `probe_espeak_ng_data` function walks three candidate locations and sets the `PIPER_ESPEAKNG_DATA_DIRECTORY` environment variable to the parent of the first complete `espeak-ng-data` directory it finds. There are two byte-identical copies (differing only in logging): the CLI's in [primer-cli/src/main.rs](../../src/crates/primer-cli/src/main.rs) (runs before the tokio runtime starts; logs to stderr) and the GUI's in [primer-gui/src/lib.rs](../../src/crates/primer-gui/src/lib.rs) (runs before the Tauri builder spawns workers; logs via `tracing::info!`). When refactoring, move the shared implementation into `primer-speech` rather than letting the two diverge. The candidate locations:
+At startup, a `probe_espeak_ng_data` function walks three candidate locations and sets the `PIPER_ESPEAKNG_DATA_DIRECTORY` environment variable to the parent of the first complete `espeak-ng-data` directory it finds. There are two copies: the CLI's in [primer-cli/src/main.rs](../../src/crates/primer-cli/src/main.rs) (runs before the tokio runtime starts; logs to stderr) and the GUI's in [primer-gui/src/lib.rs](../../src/crates/primer-gui/src/lib.rs) (runs before the Tauri builder spawns workers; logs via `tracing`). The GUI's looks first in its own `.app` bundle (`paths::resolve_packaged_espeak_parent`), where `scripts/build-dmg.sh` puts a complete copy so the installed app needs no Homebrew. When refactoring, move the shared implementation into `primer-speech` rather than letting the two diverge further. The system candidate locations:
 
 ```
 /opt/homebrew/share   # macOS Apple Silicon (brew install espeak-ng)

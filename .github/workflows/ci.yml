@@ -432,6 +432,10 @@ jobs:
         # — all of which differ across the macos-native build.
         run: cargo clippy -p primer-cli --features speech,macos-native --all-targets -- -D warnings
 
+      - name: cargo clippy -p primer-gui --features speech,macos-native
+        # The feature set `scripts/build-dmg.sh` ships to evaluators.
+        run: cargo clippy -p primer-gui --features speech,macos-native --all-targets -- -D warnings
+
       - name: cargo doc -p primer-speech --features voice-loop,macos-native (rustdoc -D warnings)
         # macOS-only half of the broken-intra-doc-links drift-guard (#330).
         # `macos-native-26` is not covered: no CI job builds it (needs the

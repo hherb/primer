@@ -475,8 +475,8 @@ When the resumed session has more than `context_window_turns` (default 20) turns
 
 ### macOS evaluation build
 
-For evaluators on macOS 13+ who want zero external dependencies and the
-fastest install path:
+For evaluators on macOS 13.4+ who want zero external dependencies and the
+fastest install path (set both engines to macOS Native in Settings → Speech):
 
 ```bash
 cd src
@@ -572,7 +572,7 @@ dismiss control. Remaining: pedagogy/answer-quality tuning on the 4B NPU model.
 
 ## Building the macOS DMG
 
-Produces a signed and notarized `.dmg` for the desktop GUI, ready to hand to evaluators with no Gatekeeper friction. Apple Silicon only.
+Produces a signed and notarized `.dmg` for the desktop GUI, ready to hand to evaluators with no Gatekeeper friction. Voice mode is included. It starts on Whisper + Piper, which downloads about 530 MB of speech models on first use; for voice without that download, set both engines to macOS Native in Settings → Speech. Apple Silicon and macOS 13.4 or later only.
 
 **One-time prerequisites:**
 
@@ -581,22 +581,23 @@ Produces a signed and notarized `.dmg` for the desktop GUI, ready to hand to eva
   ~/.cargo/bin/cargo install tauri-cli --version "^2.0"
   ```
 - A `Developer ID Application` certificate from the Apple Developer Program in your login keychain. Verify with `security find-identity -p codesigning -v` — you should see a line matching `Developer ID Application: <Your Name> (TEAMID)`. If missing, create at developer.apple.com → Certificates → + → Developer ID Application, then double-click the downloaded `.cer` to install.
-- An App Store Connect API key with the "Developer" role (re-use the one you already have for App Store submission if applicable). At appstoreconnect.apple.com → Users and Access → Keys → +; download the `.p8` file (you only get one chance) and note the Key ID and Issuer ID. Either export the three variables in your shell profile:
+- `espeak-ng` (`brew install espeak-ng`). The script copies its data into the app, so evaluators do not need it.
+- Notarization credentials: either an Apple ID with an app-specific password (the simplest; see `scripts/apple-notarize-env.sh.example`), or an App Store Connect API key with the "Developer" role (re-use the one you already have for App Store submission if applicable). At appstoreconnect.apple.com → Users and Access → Keys → +; download the `.p8` file (you only get one chance) and note the Key ID and Issuer ID. Either export the three variables in your shell profile:
   ```bash
   export APPLE_API_ISSUER="<Issuer ID>"
   export APPLE_API_KEY="<Key ID>"
   export APPLE_API_KEY_PATH="$HOME/.appstoreconnect/AuthKey_XXXXXX.p8"
   ```
-  or — easier — copy `scripts/apple-notarize-env.sh.example` to `scripts/apple-notarize-env.sh`, fill in your three values, and `scripts/build-dmg.sh` auto-sources it on every run. The real file is gitignored so your credentials never land in version control.
+  or — easier — copy `scripts/apple-notarize-env.sh.example` to `scripts/apple-notarize-env.sh`, fill in one of its two sets of three values, comment out the other, and `scripts/build-dmg.sh` auto-sources it on every run. The real file is gitignored so your credentials never land in version control.
 
 **Build:**
 ```bash
 ./scripts/build-dmg.sh
 ```
 
-Output: `src/target/aarch64-apple-darwin/release/bundle/dmg/Primer_0.1.0_aarch64.dmg`. Notarization typically takes 3–10 minutes; the script blocks until stapling completes.
+Output: `src/target/aarch64-apple-darwin/release/bundle/dmg/Primer_0.1.0_aarch64.dmg`. The script notarizes twice, first the app and then the DMG. Each typically takes 3–10 minutes, and the script blocks until both are stapled.
 
-**Installing on an evaluator's Mac:** double-click the DMG, drag `Primer.app` to Applications, launch — no Gatekeeper warning expected. The notary stamp is stapled to the bundle so Gatekeeper accepts it offline.
+**Installing on an evaluator's Mac:** double-click the DMG, drag `Primer.app` to Applications, launch — no Gatekeeper warning expected. The notary stamp is stapled to both the app and the DMG, so Gatekeeper accepts it offline.
 
 **Updating the app icon:** the source is [assets/curious_childs_primer_icon.png](assets/curious_childs_primer_icon.png). Regenerate the full set with:
 ```bash
